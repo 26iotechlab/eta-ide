@@ -1,0 +1,12 @@
+{
+  "id": "feat-04-top-words",
+  "title": "Add top_words to the word counter",
+  "category": "add a feature",
+  "language": "python",
+  "difficulty": "medium",
+  "prompt": "In words.py add top_words(text, n=3). It returns the n most common words as a list of (word, count) tuples, sorted by count from high to low, and for equal counts alphabetically. Words are lower case and made only of letters, digits and apostrophes, so punctuation is ignored: 'The cat. the DOG, the cat!' has the=3, cat=2, dog=1. Do not change count_words().",
+  "files": [
+    "words.py"
+  ],
+  "check": "check.py"
+}

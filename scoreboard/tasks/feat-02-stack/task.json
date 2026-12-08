@@ -1,0 +1,12 @@
+{
+  "id": "feat-02-stack",
+  "title": "Add peek, is_empty and len to Stack",
+  "category": "add a feature",
+  "language": "python",
+  "difficulty": "easy",
+  "prompt": "Extend the Stack class in stack.py: add peek() (return the top item without removing it), is_empty(), and len(stack) support. pop() and peek() on an empty stack must raise IndexError with the message 'stack is empty'.",
+  "files": [
+    "stack.py"
+  ],
+  "check": "check.py"
+}

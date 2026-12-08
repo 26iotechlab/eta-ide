@@ -1,0 +1,12 @@
+{
+  "id": "feat-06-kelvin",
+  "title": "Add Kelvin to the temperature converter",
+  "category": "add a feature",
+  "language": "python",
+  "difficulty": "easy",
+  "prompt": "convert(value, from_unit, to_unit) in temp.py handles only 'C' and 'F'. Add 'K' (Kelvin) so every pair of C, F and K works. Any unknown unit (in either argument, even when both are the same) must raise ValueError.",
+  "files": [
+    "temp.py"
+  ],
+  "check": "check.py"
+}

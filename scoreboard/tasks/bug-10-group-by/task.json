@@ -1,0 +1,12 @@
+{
+  "id": "bug-10-group-by",
+  "title": "groupBy keeps only the last item per group",
+  "category": "bug fix",
+  "language": "javascript",
+  "difficulty": "medium",
+  "prompt": "groupBy(items, keyFn) in src/collections.mjs should return an object where each key maps to the array of ALL items with that key, in original order. Right now each group keeps only the last item. Also make sure keys like 'constructor' or 'toString' work as normal group names. Fix it.",
+  "files": [
+    "src/collections.mjs"
+  ],
+  "check": "check.mjs"
+}

@@ -5,7 +5,7 @@
 // Run: node test-lang2.mjs
 import fs from "fs"; import os from "os"; import path from "path"; import http from "http";
 import { isTestPathAny, langOfPath, isCodeFile, codeMask, braceTopBlocks, braceStubs, langStubMarker, pickTool, runSyntaxCheck, codeFrames, compiledFailNames } from "./langs.mjs";
-import { Agent, setProvider, provider, isTestFile, detectTestCmd, detectTestCmdMore, topLevelDefs, droppedDefs, blockKind, braceDedupeRepeats, braceSalvageNewDefs, bracePreserveDroppedDefs, salvageNewDefs, salvageNewDefsFor, dedupeSelfRepeatedDefsFor, preserveDroppedDefsFor, preserveDroppedMethodsFor, gate, detectStubs, verifierScore, scoreTestOutput, failSignature, parseFailure, pickImplFile, dropBuiltinNames } from "./agent.mjs";
+import { Agent, setProvider, provider, isTestFile, detectTestCmd, pytestInstalled, detectTestCmdMore, topLevelDefs, droppedDefs, blockKind, braceDedupeRepeats, braceSalvageNewDefs, bracePreserveDroppedDefs, salvageNewDefs, salvageNewDefsFor, dedupeSelfRepeatedDefsFor, preserveDroppedDefsFor, preserveDroppedMethodsFor, gate, detectStubs, verifierScore, scoreTestOutput, failSignature, parseFailure, pickImplFile, dropBuiltinNames } from "./agent.mjs";
 import { isTestPath, symbolMap, contractNamedFiles, vocabLocalize } from "./localize.mjs";
 import { snapshotCode } from "./watchdog.mjs";
 
@@ -49,7 +49,10 @@ console.log("A2. test command detection: more languages, Python/JS unchanged");
   { const d = mk({ "Makefile": "all:\n\tcc a.c\n" }); ok((await detectTestCmd(d)) === null, "a Makefile without a test target: null"); fs.rmSync(d, { recursive: true, force: true }); }
   { const d = mk({ "node_modules/x/go.mod": "x" }); ok((await detectTestCmdMore(d)) === "", "node_modules is never read as a sub-project"); fs.rmSync(d, { recursive: true, force: true }); }
   // Python / JavaScript: the old answers
-  { const d = mk({ "test_a.py": "x", "Gemfile": "x" }); ok((await detectTestCmd(d)) === 'python -m unittest discover -p "test*.py"', "Python test file + a Gemfile: Python still wins (old order)"); fs.rmSync(d, { recursive: true, force: true }); }
+  // AUDIT 2026-12-07: a plain (pytest-style) test file runs with pytest when it is installed; unittest discover found 0 tests in it
+  { const d = mk({ "test_a.py": "x", "Gemfile": "x" }); const want = pytestInstalled() ? "python -m pytest -q" : 'python -m unittest discover -p "test*.py"'; ok((await detectTestCmd(d)) === want, "Python test file + a Gemfile: Python still wins (old order)"); fs.rmSync(d, { recursive: true, force: true }); }
+  { const d = mk({ "test_a.py": "import unittest", "test_b.py": "def test_x():" + String.fromCharCode(10) + "    assert 1" }); const want = pytestInstalled() ? "python -m pytest -q" : 'python -m unittest discover -p "test*.py"'; ok((await detectTestCmd(d)) === want, "one unittest file and one plain file: pytest runs both (unittest would skip the plain one)"); fs.rmSync(d, { recursive: true, force: true }); }
+  { const d = mk({ "test_a.py": "import unittest", "test_b.py": "import unittest" }); ok((await detectTestCmd(d)) === 'python -m unittest discover -p "test*.py"', "only unittest files: Python's own runner, as before"); fs.rmSync(d, { recursive: true, force: true }); }
   { const d = mk({ "package.json": JSON.stringify({ scripts: { test: "jest" } }), "Package.swift": "x" }); ok((await detectTestCmd(d)) === "npm test --silent", "package.json test script still wins"); fs.rmSync(d, { recursive: true, force: true }); }
   { const d = mk({ "tests/README.md": "x" }); ok((await detectTestCmd(d)) === null, "a tests/ folder with no tests: still null"); fs.rmSync(d, { recursive: true, force: true }); }
   const srv = fs.readFileSync(new URL("./server.mjs", import.meta.url), "utf8");

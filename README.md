@@ -99,6 +99,8 @@ has been checked.**
 
 With an open-source model on a normal home PC, the Eta agent solved **about 65 % of small coding tasks (hidden tests) where the earlier version solved 20 %**, and **68 % against 50 % for the same model used alone** (34 of 50 task runs against 25 of 50). Details, tables and honest limits: [BENCHMARKS.md](BENCHMARKS.md).
 
+**1.2.0 against the previous version: about 20 % more tasks solved** (24 of 33 runs against 20 of 33 on the same 11 tasks, 73 % against 61 %; the model alone: 45 %), fewer false "Done" answers, and about 6 times faster with a browser open. 1.2.0 adds honest final answers ("Done (proven)", "Done, but NOT proven", "Probably not complete", "Not complete"). On 11 tasks from Eta's own test set (same PC, 2026-12-08) it passed 7 of 11; after the last fixes the three failed tasks it was retested on passed 6 of 6 runs with no false "Done". With a browser open, the local engine now keeps the graphics card working: 14.4 instead of about 2 tokens per second. See [RELEASE-NOTES-1.2.0.md](RELEASE-NOTES-1.2.0.md).
+
 ## Models
 
 | Where the model runs | How |

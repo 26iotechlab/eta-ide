@@ -351,7 +351,7 @@ console.log("E2E 2: a model that writes the right code");
   const p = pyProject("e2e-good");
   const r = await e2e(p, "Implement add() in calc.py. The test file test_calc.py is already in this folder: do NOT change it; your code must make every test pass.", { testCmd: UCMD, testBaselineOk: true });
   ok(fs.readFileSync(path.join(p, "calc.py"), "utf8").includes("return a + b"), "PRECONDITION: calc.py holds the fix");
-  ok(r.done && r.done.status === "done" && r.done.outcome === "done", "done event: status done (green + changed)", r.done && { status: r.done.status, verdict: r.done.verdict, w: r.done.warnings });
+  ok(r.done && r.done.status === "done" && /^done/.test(r.done.outcome), "done event: status done (green + changed)", r.done && { status: r.done.status, verdict: r.done.verdict, w: r.done.warnings });
   ok(r.logs.some((t) => /reviewer: advisory only/.test(t)), "(locked spec green: the reviewer is advisory here, as before)", r.logs.filter((t) => /reviewer/.test(t)));
   fs.rmSync(p, { recursive: true, force: true });
 }

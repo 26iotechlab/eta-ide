@@ -1,0 +1,12 @@
+{
+  "id": "refactor-02-report",
+  "title": "Split one long report function",
+  "category": "small refactor",
+  "language": "python",
+  "difficulty": "medium",
+  "prompt": "build_report() in report.py does three jobs in one function. Split it into parse_rows(raw) (returns a list of (name, qty, price) tuples), compute_totals(rows) (returns (item_count, total_money)) and format_report(rows, count, total) (returns the final text). build_report(raw) must call all three and return exactly the same text as before.",
+  "files": [
+    "report.py"
+  ],
+  "check": "check.py"
+}

@@ -1,0 +1,23 @@
+FF.                                                                      [100%]
+================================== FAILURES ===================================
+__________________________________ test_add ___________________________________
+
+    def test_add():
+>       assert add(2, 3) == 5
+E       assert -1 == 5
+E        +  where -1 = add(2, 3)
+
+test_calc.py:4: AssertionError
+______________________________ test_parse_raises ______________________________
+
+    def test_parse_raises():
+>       with pytest.raises(ValueError, match="bad token"):
+E       AssertionError: Regex pattern did not match.
+E         Expected regex: 'bad token'
+E         Actual message: 'wrong message'
+
+test_calc.py:6: AssertionError
+=========================== short test summary info ===========================
+FAILED test_calc.py::test_add - assert -1 == 5
+FAILED test_calc.py::test_parse_raises - AssertionError: Regex pattern did no...
+2 failed, 1 passed in 0.15s

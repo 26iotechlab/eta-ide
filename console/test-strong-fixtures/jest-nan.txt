@@ -1,0 +1,46 @@
+FAIL ./ratio.spec.js
+  Ratio
+    × half of four (3 ms)
+    × check throws the right text (9 ms)
+
+  ● Ratio › half of four
+
+    expect(received).toEqual(expected) // deep equality
+
+    Expected: 2
+    Received: NaN
+
+      1 | import { half, check } from './ratio';
+      2 | describe('Ratio', () => {
+    > 3 |   test('half of four', () => { expect(half(4)).toEqual(2); });
+        |                                                ^
+      4 |   test('check throws the right text', () => { expect(() => check()).toThrow('Denominator must not be zero'); });
+      5 | });
+      6 |
+
+      at Object.toEqual (ratio.spec.js:3:48)
+
+  ● Ratio › check throws the right text
+
+    expect(received).toThrow(expected)
+
+    Expected substring: "Denominator must not be zero"
+    Received message:   "nope"
+
+          1 | export const half = (x) => Number(x) / undefined;
+        > 2 | export const check = () => { throw new Error('nope'); };
+            |                                    ^
+          3 |
+
+      at check (ratio.js:2:36)
+      at ratio.spec.js:4:65
+      at Object.<anonymous> (../../../node_modules/expect/build/toThrowMatchers.js:74:11)
+      at Object.throwingMatcher [as toThrow] (../../../node_modules/expect/build/index.js:320:21)
+      at Object.toThrow (ratio.spec.js:4:69)
+      at Object.toThrow (ratio.spec.js:4:69)
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 2 total
+Snapshots:   0 total
+Time:        0.754 s
+Ran all test suites matching /.\\*/i.

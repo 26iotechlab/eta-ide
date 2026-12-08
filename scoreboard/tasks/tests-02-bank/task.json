@@ -1,0 +1,12 @@
+{
+  "id": "tests-02-bank",
+  "title": "Write tests for the bank account",
+  "category": "write tests",
+  "language": "python",
+  "difficulty": "medium",
+  "prompt": "bank.py has an Account class. Do NOT change it. Write good unittest tests in tests/test_bank.py (run with: python -m unittest discover -s tests). Cover deposit, withdraw, the history list, the opening balance, and every error case (negative or zero amounts, taking out more than the balance, taking out exactly the balance). The tests will be run against deliberately broken copies of the code, so they must be strict enough to catch small bugs.",
+  "files": [
+    "bank.py"
+  ],
+  "check": "check.mjs"
+}

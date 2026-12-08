@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+const load = (f) => import(pathToFileURL(path.resolve(f)).href);
+const { mapAsync } = await load("src/async-utils.mjs");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const r = await mapAsync([30, 10, 20], async (ms) => { await sleep(ms); return ms * 2; });
+assert.deepEqual(r, [60, 20, 40]);
+assert.deepEqual(await mapAsync([], async (x) => x), []);
+await assert.rejects(() => mapAsync([1, 2], async (x) => { if (x === 2) throw new Error("boom"); return x; }), /boom/);

@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+const load = (f) => import(pathToFileURL(path.resolve(f)).href);
+const { TodoList } = await load("src/todo.mjs");
+const t = new TodoList();
+const a = t.add("milk"), b = t.add("eggs"), c = t.add("tea");
+assert.equal(t.complete(b.id).done, true);
+assert.deepEqual(t.list().map((i) => i.id), [1, 2, 3]);
+assert.deepEqual(t.list("done").map((i) => i.id), [2]);
+assert.deepEqual(t.list("open").map((i) => i.id), [1, 3]);
+const copy = t.list(); copy.pop();
+assert.equal(t.list().length, 3);
+assert.throws(() => t.complete(99), Error);
+assert.throws(() => t.list("weird"), Error);
+t.remove(a.id);
+assert.deepEqual(t.list().map((i) => i.id), [2, 3]);

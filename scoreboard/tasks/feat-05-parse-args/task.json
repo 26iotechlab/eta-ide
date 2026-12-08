@@ -1,0 +1,12 @@
+{
+  "id": "feat-05-parse-args",
+  "title": "Teach parseArgs more option styles",
+  "category": "add a feature",
+  "language": "javascript",
+  "difficulty": "hard",
+  "prompt": "parseArgs(argv) in src/args.mjs only knows '--flag'. Add: '--key=value' (value is a string, may contain '='), '--no-key' (sets key to false), short flags '-abc' (sets a, b and c to true; only letters, so '-5' stays a normal positional argument), and '--' (everything after it is positional, even if it starts with '-'). Positional arguments go in the '_' array. Plain '--flag' must still give true.",
+  "files": [
+    "src/args.mjs"
+  ],
+  "check": "check.mjs"
+}

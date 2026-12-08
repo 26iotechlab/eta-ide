@@ -1,0 +1,12 @@
+{
+  "id": "bug-01-average",
+  "title": "Average gives wrong numbers",
+  "category": "bug fix",
+  "language": "javascript",
+  "difficulty": "easy",
+  "prompt": "The function average() in src/stats.mjs returns wrong results. Find the bug and fix it. Keep the function name and signature. average([]) must still return 0.",
+  "files": [
+    "src/stats.mjs"
+  ],
+  "check": "check.mjs"
+}

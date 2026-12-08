@@ -1,0 +1,27 @@
+diff --git a/c/backend_vulkan.c b/c/backend_vulkan.c
+index 07a6084..0f51752 100644
+--- a/c/backend_vulkan.c
++++ b/c/backend_vulkan.c
+@@ -840,7 +840,21 @@ static int alloc_buf_mt(size_t bytes, VkBuffer *buf, VkDeviceMemory *mem, void *
+     return 1;
+ }
+ static int alloc_hostvis_mt(size_t bytes, VkBuffer *buf, VkDeviceMemory *mem, void **ptr, uint32_t memtype) {
+-    return alloc_buf_mt(bytes, buf, mem, ptr, memtype, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
++    *buf = VK_NULL_HANDLE; *mem = VK_NULL_HANDLE;
++    if (alloc_buf_mt(bytes, buf, mem, ptr, memtype, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) return 1;
++    /* Eta patch 2026-12-08: without Resizable BAR the host-visible device-local window is
++     * small (214 MiB on an RTX 3060) and a browser can fill it. A refused scratch here used
++     * to switch the whole expert tier off (about 25 -> 3.5 tok/s). Retry in system RAM the
++     * device reads over PCIe (the tier's own host-pool memory type). */
++    if (memtype != G.memtype || G.memtype_sys < 0 || (uint32_t)G.memtype_sys == memtype) return 0;
++    { const char *e = getenv("COLI_VK_WINDOW_FALLBACK"); if (e && !strcmp(e, "0")) return 0; }
++    if (*buf) { vkDestroyBuffer(G.dev, *buf, NULL); *buf = VK_NULL_HANDLE; }
++    if (*mem) { vkFreeMemory(G.dev, *mem, NULL); *mem = VK_NULL_HANDLE; }
++    if (ptr) *ptr = NULL;
++    if (!alloc_buf_mt(bytes, buf, mem, ptr, (uint32_t)G.memtype_sys, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) return 0;
++    static int said;
++    if (!said++) fprintf(stderr, "[VK] the host-visible window refused %.1f MiB: scratch goes to system memory (Eta patch; COLI_VK_WINDOW_FALLBACK=0 turns it off)\n", bytes / 1048576.0);
++    return 1;
+ }
+ /* Priority class of subsequent allocations (VK_EXT_memory_priority; no-op without it).
+  * Scratches/KV force 1.0 internally; weight uploads take whatever is current — the

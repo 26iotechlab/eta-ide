@@ -39,3 +39,10 @@ ide-patches/
 installer/make-job.cmd
 __pycache__/
 *.pyc
+# local backup copies made before edits (never publish)
+*.bak
+*.bak-*
+*.before-*
+*.pre-*
+*.orig
+*.bak[0-9]*

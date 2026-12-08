@@ -1,7 +1,7 @@
 // Minimal MCP (Model Context Protocol) client — stdio transport, JSON-RPC 2.0.
 // Spawns the servers declared in .eta/mcp.json and exposes their tools to the
 // agent, so users can plug in external tools (filesystem, GitHub, Postgres, …)
-// the same way Cursor/Antigravity/Claude Desktop do. Pure Node, no deps.
+// the same way other editors do. Pure Node, no deps.
 // Per the MCP stdio spec, messages are newline-delimited JSON with no embedded
 // newlines — so we split stdout on "\n".
 import { spawn } from "child_process";
@@ -102,7 +102,7 @@ class McpServer {
   stop() { try { this.proc?.kill(); } catch {} }
 }
 
-// .eta/mcp.json (or .mcp.json) — same shape Claude Desktop / Cursor use:
+// .eta/mcp.json (or .mcp.json) — the common mcpServers shape:
 //   { "mcpServers": { "name": { "command": "...", "args": [...], "env": {...} } } }
 // Tools can be GLOBAL (~/.eta/mcp.json, every project) or per project; a project entry with the
 // same name wins over the global one.

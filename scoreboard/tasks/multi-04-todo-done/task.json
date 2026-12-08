@@ -1,0 +1,14 @@
+{
+  "id": "multi-04-todo-done",
+  "title": "Add a done command to a small CLI",
+  "category": "multi-file change",
+  "language": "python",
+  "difficulty": "hard",
+  "prompt": "The to-do tool is split into cli.py, storage.py and render.py. Add a 'done ID' command. run(['done', '2'], path) marks item 2 as done in storage and returns 'done: <text>'; for an id that does not exist it returns 'no such item: <id>' (an id that is not a number counts as not existing). The list output must show state: '1. [ ] milk' for open and '2. [x] eggs' for done. The usage text must now be 'usage: add TEXT | list | done ID'. Keep 'add' and the empty list text working. Use only the standard library.",
+  "files": [
+    "storage.py",
+    "render.py",
+    "cli.py"
+  ],
+  "check": "check.py"
+}

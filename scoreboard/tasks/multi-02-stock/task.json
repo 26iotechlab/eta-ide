@@ -1,0 +1,13 @@
+{
+  "id": "multi-02-stock",
+  "title": "Orders must reduce stock",
+  "category": "multi-file change",
+  "language": "python",
+  "difficulty": "hard",
+  "prompt": "Placing an order does not touch the stock. Fix it across inventory.py and orders.py. Add Inventory.remove(sku, qty) that lowers the stock and raises OutOfStock if there is not enough (stock unchanged then). place_order(inventory, sku, qty) must use it, so ordering reduces stock and ordering too much raises OutOfStock. Also add place_order_many(inventory, items) where items is a list of (sku, qty): it is all-or-nothing, so if any item is out of stock nothing is removed at all. It returns a list of the order dicts.",
+  "files": [
+    "inventory.py",
+    "orders.py"
+  ],
+  "check": "check.py"
+}

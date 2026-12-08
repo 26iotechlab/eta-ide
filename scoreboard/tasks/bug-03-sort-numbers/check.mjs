@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+const load = (f) => import(pathToFileURL(path.resolve(f)).href);
+const { sortNumbers } = await load("src/sorting.mjs");
+assert.deepEqual(sortNumbers([10, 9, 1, 100]), [1, 9, 10, 100]);
+const input = Object.freeze([3, 1, 2]);
+assert.deepEqual(sortNumbers(input), [1, 2, 3]);
+assert.deepEqual([...input], [3, 1, 2]);
+assert.deepEqual(sortNumbers([]), []);
+assert.deepEqual(sortNumbers([-5, 3, -10]), [-10, -5, 3]);

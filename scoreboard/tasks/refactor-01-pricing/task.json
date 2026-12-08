@@ -1,0 +1,12 @@
+{
+  "id": "refactor-01-pricing",
+  "title": "Remove copy-pasted price code",
+  "category": "small refactor",
+  "language": "javascript",
+  "difficulty": "easy",
+  "prompt": "src/pricing.mjs has three functions that repeat the same code. Refactor: add one exported function calculatePrice(base, qty, tier) where tier is 'retail', 'wholesale' (20% off) or 'vip' (30% off); an unknown tier throws an Error. Keep priceForRetail, priceForWholesale and priceForVip exported, give them the same results as before, and make each of them call calculatePrice. The bulk discount rule (qty >= 10 gives 5% off) must exist only once in the file.",
+  "files": [
+    "src/pricing.mjs"
+  ],
+  "check": "check.mjs"
+}

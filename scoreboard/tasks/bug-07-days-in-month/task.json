@@ -1,0 +1,12 @@
+{
+  "id": "bug-07-days-in-month",
+  "title": "Leap years are ignored",
+  "category": "bug fix",
+  "language": "javascript",
+  "difficulty": "medium",
+  "prompt": "daysInMonth(year, month) in src/calendar.mjs (month is 1 to 12) ignores leap years, so February is always 28 days. Fix it with the real leap year rule (divisible by 4, except centuries, unless divisible by 400). daysInYear must then be correct too.",
+  "files": [
+    "src/calendar.mjs"
+  ],
+  "check": "check.mjs"
+}

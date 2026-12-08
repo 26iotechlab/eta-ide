@@ -1,0 +1,12 @@
+{
+  "id": "tests-01-roman",
+  "title": "Write tests for the Roman numeral code",
+  "category": "write tests",
+  "language": "javascript",
+  "difficulty": "medium",
+  "prompt": "src/roman.mjs has toRoman(n) and fromRoman(str). Do NOT change it. Write good tests in tests/roman.test.mjs using node:test and node:assert (run with: node --test). Cover normal values, the special cases (4, 9, 40, 90, 400), the limits (1 and 3999 work, 0 and 4000 throw), non-integers, and bad letters. The tests will be run against deliberately broken copies of the code, so they must be strict enough to catch small bugs.",
+  "files": [
+    "src/roman.mjs"
+  ],
+  "check": "check.mjs"
+}

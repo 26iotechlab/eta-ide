@@ -683,7 +683,7 @@ function startMock() {
       } catch (e) { console.log("  SKIP  visualRank failure-handling (browser unavailable): " + e.message); }
     }
 
-    // ---- publish_artifact (2026-07-22): the Claude-Code-Artifact-style gap — turn an existing
+    // ---- publish_artifact (2026-07-22): the artifact-style gap — turn an existing
     // HTML/MD file into a real, openable local link, purely local (served by Eta's own engine via
     // .eta/artifacts.json, never uploaded anywhere). ----
     {
@@ -1200,6 +1200,10 @@ function startMock() {
       const missA = { outcome: "buggy.py exists and tests pass.", eta: { ask: async () => "NOT MET\ntests still fail." } };
       const r2 = await A.Agent.prototype.verifyOutcome.call(missA, "Files now present: buggy.py. Test command FAILING.", () => {});
       check("verifyOutcome returns NOT MET when the goal is missed", r2 && r2.met === false, JSON.stringify(r2));
+      // W10 (final run 2026-12-08, tasks 04 and 11): an empty helper reply is no judgment, not "NOT MET"
+      const emA = { outcome: "buggy.py exists and tests pass.", eta: { ask: async () => "" } }; const em = [];
+      const r3 = await A.Agent.prototype.verifyOutcome.call(emA, "Files now present: buggy.py. Test command passing.", (e) => em.push(e));
+      check("W10: verifyOutcome counts an empty helper reply as no judgment (null), not as NOT MET", r3 === null && !em.some((e) => e.type === "narration" && /fall short/.test(e.text)), JSON.stringify(r3));
     }
     // reportNoFilesTouched: deterministic 3rd-shape ground truth for MODIFY tasks (LIVE-CAUGHT,
     // boltons run 67, 2026-07-24 — the LLM hallucinated "MET" when handed "Files now present:
@@ -1515,7 +1519,7 @@ function startMock() {
       check("posture: local 7B → society", P(L, "ollama", "qwen2.5-coder:7b-instruct") === false);
       check("posture: local 14B → society (≤14 boundary)", P(L, "ollama", "qwen2.5-coder:14b") === false);
       check("posture: local 32B → LEAN", P(L, "ollama", "qwen2.5-coder:32b") === true);
-      check("posture: cloud Claude → LEAN", P("https://api.anthropic.com/v1", "anthropic", "claude-opus-4-8") === true);
+      check("posture: cloud model → LEAN", P("https://api.anthropic.com/v1", "anthropic", "claude-opus-4-8") === true);
       check("posture: cloud OpenAI endpoint → LEAN", P("https://api.openai.com/v1", "openai", "gpt-5") === true);
       check("posture: unknown local size → society (safer to over-help)", P(L, "ollama", "eta-r3:latest") === false);
       // best-of-N follows posture: society local → many, big local → 1
@@ -3876,8 +3880,10 @@ Body.`);
         const dtcRoot4 = fs.mkdtempSync(path.join(os.tmpdir(), "eta-detecttestcmd-root-"));
         try {
           fs.writeFileSync(path.join(dtcRoot4, "test_bar.py"), "def test_z(): assert True\n");
-          check("detectTestCmd: root-level test file still wins (unittest discover, unchanged behavior)",
-            (await A.detectTestCmd(dtcRoot4)) === 'python -m unittest discover -p "test*.py"');
+          // AUDIT 2026-12-07: this check used to expect unittest discover, which runs 0 tests in this pytest-style file and still says OK.
+          // A plain test file runs with pytest when pytest is installed; only unittest-style files keep Python's own runner.
+          check("detectTestCmd: root-level test file still wins (pytest for a plain test file when installed, else unittest discover)",
+            (await A.detectTestCmd(dtcRoot4)) === (A.pytestInstalled() ? "python -m pytest -q" : 'python -m unittest discover -p "test*.py"'));
         } finally { fs.rmSync(dtcRoot4, { recursive: true, force: true }); }
 
         check("detectTestCmd: the real boltons workspace now resolves to the full-suite pytest command",

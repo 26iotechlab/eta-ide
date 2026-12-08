@@ -1,6 +1,6 @@
 // CUSTOMIZE: add skills, agents and tools (MCP) to Eta IDE — create them, or import them from a
 // GitHub link, a web link, a folder, a .zip, or pasted text. Formats are the open ones other tools
-// use (Agent Skills SKILL.md folders, Claude-style agent .md files, mcpServers JSON), so things
+// use (Agent Skills SKILL.md folders, agent .md files, mcpServers JSON), so things
 // copied from those places work as they are.
 //
 // Imports are two steps on purpose: PREVIEW (download to a temp folder, list what was found, warn

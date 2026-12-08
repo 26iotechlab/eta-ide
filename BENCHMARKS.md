@@ -47,6 +47,35 @@ the agent turns **20 % into about 65 %** of tasks solved.
 In this run the agent solved every task the plain model solved, and three more. It never lost a task the plain
 model won.
 
+## Eta 1.2.0 (11 tasks on small real projects, 2026-12-03 to 2026-12-08)
+
+Same PC and model. 11 tasks from Eta's own test set of small real projects. A task counts only when its hidden
+check passes.
+
+| Run | Passed | False "Done" |
+|---|---|---|
+| Early-December engine (1.1.0 with small additions), 3 rounds of 11 tasks, 2026-12-03 | 20 of 33 (61 %) | 6 |
+| 1.2.0 engine, 3 full runs of 11 tasks, 2026-12-08 (rows below) | 24 of 33 (73 %) | 4 |
+| Model alone, no Eta, 11 tasks, 2026-12-07 | 5 of 11 (45 %) | - |
+| All 11 tasks, morning run | 8 of 11 | 1 |
+| All 11 tasks, afternoon run | 9 of 11 | 1 |
+| All 11 tasks, with the new honest answers, before the last fixes | 7 of 11 | 2 (tasks 01 and 06) |
+| Tasks 01, 06 and 07, twice each, after the fixes | 6 of 6 | 0 |
+
+- The last fixes: a crash check, a same-behaviour check for refactors (300 generated inputs, old code against new),
+  and a test writer that tells the model when its reply was not a test file.
+- Against the early-December engine: about 20 % more tasks solved (73 % against 61 %).
+- In the 11-task run, wrong "not done" answers (the work was fine, the agent said it was not) fell from 9 to 2.
+- Honest limit: runs of the same tasks have differed by 2 tasks before, so 9 against 7 is not proven to be a real drop.
+  The 6 of 6 retest covers only 3 tasks; the other 8 were not run again after the fixes.
+
+Engine speed with a browser open (same PC, short answer, 64 tokens):
+
+| Engine | Chrome open | Chrome closed |
+|---|---|---|
+| 1.1.0 engine | 1.9 to 2.7 tokens/s (graphics card mode off) | 25.1 and 25.5 tokens/s |
+| 1.2.0 engine | 14.4 tokens/s (3 of 3 starts) | 23.2 and 25.3 tokens/s |
+
 ## Why it works
 
 - The agent keeps the model's first answer as a floor. A repair can only replace it when it scores better.

@@ -48,6 +48,18 @@ export function isIntegratedGpu(gpu) {
 export function cardVramGB(hw) {
   return hw?.gpu && ["nvidia", "amd"].includes(hw.gpu.vendor) && !isIntegratedGpu(hw.gpu) ? (hw.gpu.vramGB || 0) : 0;
 }
+// OPT-IN speed experiment (2026-12-07). ETA_COLI_RAM_GB changes how much memory Colibri may use: a number of GB (3 or more), or "auto"
+// (0: the engine's own plan, 88% of the memory that is FREE when it starts). Not set = the plan below, unchanged.
+// Why it exists: in the real run 06:28 the free memory fell to 3 MB while the model gave about 4 tokens per second (the stored best case
+// is 22.7), and this plan is sized from the TOTAL memory, not from the free memory. A speed experiment needs a way to try a smaller
+// plan without editing code. Returns null (no override), 0 (auto) or a whole number of GB. A bad value is ignored.
+export function colibriRamOverride(raw = process.env.ETA_COLI_RAM_GB) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (!s) return null;
+  if (s === "auto" || s === "0") return 0;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 3 ? Math.floor(n) : null;
+}
 export function colibriPlan(hw) {
   const ramGB = hw?.ramGB || 8;
   const vram = cardVramGB(hw);
@@ -60,7 +72,10 @@ export function colibriPlan(hw) {
   //   iGPU 10-11 words/s with Vulkan against 6 on the processor. Not measured by us, so the Host measures both once and keeps the faster.
   // route is on everywhere: on this PC the card never held the experts (they ran on the processor), so the disk is the slow part there too.
   const gpuAny = !!(hw?.gpu && ["nvidia", "amd", "intel"].includes(hw.gpu.vendor));
-  return { ram: Math.max(3, Math.floor(ramGB - 1.5)), cap: ramGB <= 9 ? 32 : ramGB <= 16 ? 64 : 128, vulkan: vram >= 6, ctx: 16384,
+  let ram = Math.max(3, Math.floor(ramGB - 1.5));
+  const ov = colibriRamOverride(); // OPT-IN only (see above); null when not set
+  if (ov !== null) ram = ov === 0 ? 0 : Math.min(ov, Math.max(3, Math.floor(ramGB)));
+  return { ram, cap: ramGB <= 9 ? 32 : ramGB <= 16 ? 64 : 128, vulkan: vram >= 6, ctx: 16384,
     kvSlots: 1, route: true, gpuAny };
   // kvSlots stays 1 for now: with 3 slots the card could not hold the experts ("expert batch: scratch failed", 2.6 words/s
   // instead of 15), and the agent still got no reuse because its calls are different prompts, not one growing conversation.
@@ -117,6 +132,16 @@ export function colibriArgs(modelDir, port, plan) {
     "--cors-origin", "http://127.0.0.1:1", "--kv-slots", String(plan.kvSlots || 1)];
 }
 
+// 2026-12-07 (run 4): the engine can start with the graphics card NOT holding the experts ("vkAllocateMemory failed: -2",
+// "expert batch: scratch of 4.2 MiB failed", "no expert batch on this device ... the experts stay on the CPU"). The model then
+// runs about 5 times slower (3 to 4 tokens per second measured, instead of about 20) and nobody was told. This reads the engine's
+// own output and returns a plain sentence for the user, or "" when the output shows no such failure.
+export function engineTierNote(text) {
+  const t = String(text || "");
+  if (!/no expert batch on this device|the experts stay on the CPU|expert batch: scratch of [0-9.]+ MiB failed/i.test(t)) return "";
+  return "The graphics card is not holding the model's experts this time, so the model runs on the processor and is much slower (measured 3 to 4 tokens per second instead of about 20). A likely cause is another program holding graphics memory, for example a browser; this is not confirmed. Closing other programs and restarting the model may bring the speed back.";
+}
+
 export async function launchColibri(c, modelDir, port, plan, emit = () => {}, readyMs = 240000) {
   const env = { ...process.env, COLI_VULKAN: plan.vulkan ? "1" : "0" };
   if (plan.route) env.CACHE_ROUTE = "1";
@@ -126,9 +151,9 @@ export async function launchColibri(c, modelDir, port, plan, emit = () => {}, re
   if (plan.vulkan && !process.env.COLI_VK_WINDOW_PROBE_MB) env.COLI_VK_WINDOW_PROBE_MB = "0";
   if (process.env.ETA_COLI_LOG) { env.COLI_PREFIX_LOG = "1"; }
   delete env.ELECTRON_RUN_AS_NODE;
-  emit(`starting Eta Engine on :${port} (ram ${plan.ram} GB, ${plan.cap} experts per layer, graphics card ${plan.vulkan ? "on" : "off"})…`);
+  emit(`starting Eta Engine on :${port} (ram ${plan.ram ? plan.ram + " GB" : "auto"}, ${plan.cap} experts per layer, graphics card ${plan.vulkan ? "on" : "off"})…`);
   const proc = spawn(c.python.cmd, [...c.python.pre, ...colibriArgs(modelDir, port, plan)], { cwd: c.dir, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-  let tail = ""; const keep = (d) => { tail = (tail + String(d)).slice(-1500); if (process.env.ETA_COLI_LOG) try { fs.appendFileSync(process.env.ETA_COLI_LOG, d); } catch {} };
+  let tail = "", scan = "", tierNote = ""; const keep = (d) => { tail = (tail + String(d)).slice(-1500); if (!tierNote) { scan = (scan + String(d)).slice(-800); tierNote = engineTierNote(scan); if (tierNote) { try { emit("WARNING: " + tierNote); } catch {} } } if (process.env.ETA_COLI_LOG) try { fs.appendFileSync(process.env.ETA_COLI_LOG, d); } catch {} };
   proc.stdout?.on("data", keep); proc.stderr?.on("data", keep);
   const stop = () => { try { if (process.platform === "win32") spawnSync("taskkill", ["/F", "/T", "/PID", String(proc.pid)], { stdio: "ignore", windowsHide: true }); else proc.kill(); } catch {} };
   const t0 = Date.now();
@@ -139,7 +164,7 @@ export async function launchColibri(c, modelDir, port, plan, emit = () => {}, re
       if (h.ok) {
         let apiModel = "";
         try { const j = await (await fetch(`http://127.0.0.1:${port}/v1/models`, { signal: AbortSignal.timeout(4000) })).json(); apiModel = j.data?.[0]?.id || ""; } catch {}
-        emit(`Eta Engine ready on :${port}`); return { proc, port, apiModel, stop };
+        emit(`Eta Engine ready on :${port}`); return { proc, port, apiModel, stop, tierNote: () => tierNote };
       }
     } catch {}
     await new Promise((r) => setTimeout(r, 1500));

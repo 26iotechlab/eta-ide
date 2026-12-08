@@ -4,6 +4,7 @@
 // The fake engine holds ONE conversation, like the Eta Engine: what it holds = the last prompt + its own reply.
 // This measures how stable the start of the prompt is. It does NOT measure real speed (that needs a real model).
 // Run: node test-prompt-keeper.mjs
+process.env.ETA_LEANG_SMALL = "0"; // 2026-12-05: these tests check the old path; small projects now take the lean path
 import fs from "fs"; import os from "os"; import path from "path"; import http from "http";
 import { Agent, setProvider, provider, promptKeeperOn, keptActionReply } from "./agent.mjs";
 

@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+const load = (f) => import(pathToFileURL(path.resolve(f)).href);
+import fs from "node:fs";
+const { loadUsers } = await load("src/users.mjs");
+const { files } = await load("src/fake-fs.mjs");
+const p = loadUsers();
+assert.ok(p instanceof Promise, "loadUsers() must return a Promise");
+assert.deepEqual(await p, [{ id: 1, name: "Ann" }, { id: 2, name: "Bob" }, { id: 3, name: "Cy" }]);
+files["users.json"] = "[]";
+assert.deepEqual(await loadUsers(), []);
+files["users.json"] = "[1,2,9]";
+await assert.rejects(() => loadUsers(), /ENOENT/);
+files["users.json"] = "not json";
+await assert.rejects(() => loadUsers());
+const src = fs.readFileSync("src/users.mjs", "utf8");
+assert.ok(!/\bcb\b/.test(src), "no callback variable may remain");

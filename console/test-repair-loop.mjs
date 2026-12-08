@@ -5,6 +5,7 @@
 //  2. The test gate's first fix round still gets time when the run clock is already spent.
 //  3. Later fix attempts see the real error text and the debugger's answer; __init__ can be the surgical target.
 // Run: node test-repair-loop.mjs
+process.env.ETA_LEANG_SMALL = "0"; // 2026-12-05: these tests check the old path; small projects now take the lean path
 import fs from "fs"; import os from "os"; import path from "path"; import http from "http";
 import { Agent, setProvider, provider, pickImplFile, parseFailure, falsifyingCase, frameInProject, firstFailureBlock, initInTraceback } from "./agent.mjs";
 

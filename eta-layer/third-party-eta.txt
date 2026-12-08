@@ -2,7 +2,8 @@
 ================================================================================
 Streaming engine used by Eta Engine
 Source: Colibri v2.1.0, https://github.com/JustVugg/colibri
-Used without changes to its files (Eta starts it with its own settings).
+One file is changed by 26io Techlab: qwen36.exe is rebuilt from Colibri v2.1.0 with one fix in c/backend_vulkan.c
+(see engine/ETA-CHANGES.txt and engine/eta-window-fix.patch). All other files are used without changes.
 Licensed under the Apache License, Version 2.0:
 ================================================================================
 

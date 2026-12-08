@@ -12,7 +12,7 @@ t(applyOneEdit(file, "    sub = self.subtotal()", "    sub = 1").ok, "exact matc
 t(applyOneEdit(file, "sub = self.subtotal()", "sub = 1").ok, "indent-flexible match still applies");
 
 // a near miss now shows the real lines
-const miss = applyOneEdit(file, ["    disc = pricing.bulk_discount(sub, self.units)", "    after = round(sub - disc, 2)"].join(NL), "x");
+const miss = applyOneEdit(file, ["    disc = pricing.tax_discount(total, self.count)", "    after = round(sub - disc, 2)"].join(NL), "x");
 t(!miss.ok && /Did you mean these lines \(file lines 3-4\)/.test(miss.reason), "near miss names the real line range: " + miss.reason);
 t(/self\.units\(\)\)/.test(miss.reason), "and shows the real text with the real call");
 // nothing close: no made-up suggestion

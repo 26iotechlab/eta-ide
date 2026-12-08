@@ -1,0 +1,12 @@
+{
+  "id": "bug-05-map-async",
+  "title": "mapAsync returns before the work is done",
+  "category": "bug fix",
+  "language": "javascript",
+  "difficulty": "medium",
+  "prompt": "mapAsync(items, fn) in src/async-utils.mjs should call the async function fn on every item and resolve with the results in the same order as the items. Right now it returns too early with an empty or incomplete list. Fix it. If fn rejects, mapAsync must reject too.",
+  "files": [
+    "src/async-utils.mjs"
+  ],
+  "check": "check.mjs"
+}

@@ -1,0 +1,12 @@
+{
+  "id": "tests-03-array-utils",
+  "title": "Write tests for array helpers",
+  "category": "write tests",
+  "language": "javascript",
+  "difficulty": "easy",
+  "prompt": "src/arrays.mjs has chunk, unique and flatten. Do NOT change it. Write good tests in tests/arrays.test.mjs using node:test and node:assert (run with: node --test). Think about edge cases: empty arrays, a last chunk that is smaller, bad chunk sizes, NaN values, depth limits. The tests will be run against deliberately broken copies of the code, so they must be strict enough to catch small bugs.",
+  "files": [
+    "src/arrays.mjs"
+  ],
+  "check": "check.mjs"
+}

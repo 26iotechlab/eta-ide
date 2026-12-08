@@ -2,7 +2,7 @@
   "name": "eta-agent",
   "displayName": "Eta IDE Agent",
   "description": "The built-in agent of Eta IDE. Plans, edits code, runs commands and checks its own work, on the model you choose.",
-  "version": "0.1.1",
+  "version": "1.2.0",
   "publisher": "26io",
   "engines": {
     "vscode": "^1.90.0"

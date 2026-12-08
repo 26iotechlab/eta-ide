@@ -258,7 +258,8 @@ async function testQualityLoop() {
   check("real npm test script detected", (await detectTestCmd(troot)) === "npm test --silent");
   fs.rmSync(path.join(troot, "package.json"));
   fs.writeFileSync(path.join(troot, "test_x.py"), "");
-  check("python test files detected", /unittest/.test(String(await detectTestCmd(troot))));
+  // AUDIT 2026-12-07: an empty or plain test_x.py runs with pytest when it is installed (unittest discover finds 0 tests in a plain file)
+  check("python test files detected", /unittest|pytest/.test(String(await detectTestCmd(troot))));
 
   section("integration: NEEDS_WORK fixes are RE-reviewed before landing");
   let root = fresh("int-q1");
@@ -293,7 +294,7 @@ async function testQualityLoop() {
     reviews: ["NEEDS_WORK\n- missing export", "NEEDS_WORK\n- still missing the export"],
   });
   done = events.find((e) => e.type === "done");
-  check("reviewer still unsatisfied → honest warning", !!done && (done.warnings || []).some((w) => /reviewer still unsatisfied/.test(w) && /export/.test(w)), JSON.stringify(done?.warnings));
+  check("reviewer still unsatisfied → honest warning", !!done && (done.warnings || []).some((w) => /reviewer (still unsatisfied|opinion)/.test(w) && /export/.test(w)), JSON.stringify(done?.warnings));
   check("bounded at maxReviews (2 reviews, no third round)", events.filter((e) => e.type === "review").length === 2);
 
   section("integration: clean verification nudges finish (anti step-cap polishing)");

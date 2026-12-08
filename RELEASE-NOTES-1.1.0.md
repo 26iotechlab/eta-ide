@@ -1,4 +1,4 @@
-# Eta IDE 1.1.0 (not published)
+# Eta IDE 1.1.0
 
 Previous version: 0.1.1.
 

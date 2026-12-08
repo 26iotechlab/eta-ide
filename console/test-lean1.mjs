@@ -117,7 +117,7 @@ async function e2e(root, task, script, opts = {}) {
   SCRIPT = [...script]; SEEN = [];
   const ag = new Agent(root, { autoApprove: true, timeBudgetMs: 120000, numCtx: 16384, model: "fake", testCmd: UCMD, testBaselineOk: false, ...opts });
   ag.resolveHelperModel = async function () { this._helperBase = null; this._helperKind = null; this._helperModel = this.memModel; return this.memModel; };
-  const ev = []; const t0 = Date.now(); await ag.run(task, (e) => ev.push(e), opts.approve || (async () => true));
+  const ev = []; const t0 = Date.now(); await ag.run(task, (e) => { ev.push(e); if (opts.onEvent) opts.onEvent(e, ag); }, opts.approve || (async () => true));
   const leanCalls = SEEN.filter((b) => (b.messages || []).some((m) => m.content === LEAN_SYSTEM));
   return { ag, ev, ms: Date.now() - t0, calls: leanCalls.length, otherCalls: SEEN.length - leanCalls.length, prompts: leanCalls.map((b) => b.messages[1].content), done: ev.filter((e) => e.type === "done").pop(), logs: ev.filter((e) => e.type === "log").map((e) => e.text), answers: ev.filter((e) => e.type === "answer").map((e) => e.text) };
 }
@@ -129,9 +129,16 @@ try {
     const r = await e2e(d, EX("calc.py", "calc_test.py"), [file("calc.py", GOOD)]);
     ok(rd(d, "calc.py") === GOOD, "calc.py holds the draft");
     ok(r.calls === 1 && r.otherCalls === 0, "exactly one model call, no planner/analyst/reviewer calls", { calls: r.calls, other: r.otherCalls });
-    ok(r.done && r.done.status === "done" && r.done.outcome === "done" && r.done.files.includes("calc.py"), "done event: status done, calc.py changed", r.done);
-    ok(r.answers.some((a) => /^Done: 3 of 3 tests pass/.test(a)), "answer states the measured result", r.answers);
+    ok(r.done && r.done.status === "done" && /^done/.test(r.done.outcome) && r.done.files.includes("calc.py"), "done event: status done, calc.py changed", r.done);
+    ok(r.answers.some((a) => /^Done\b.*3 of 3 tests pass/.test(a)), "answer states the measured result", r.answers);
     ok(rd(d, "calc_test.py") === TESTS, "test file untouched");
+    // VERDICT1: a run the user stopped never ends as "Done", even when the kept state is green
+    {
+      const d2 = pyProject("good");
+      let cut = false;
+      const r2 = await e2e(d2, EX("calc.py", "calc_test.py"), [file("calc.py", GOOD)], { onEvent: (e, ag) => { if (!cut && e.type === "log" && /^lean path/.test(String(e.text || ""))) { cut = true; ag.cancel(); } } });
+      ok(cut && r2.done && r2.done.status === "not-done" && !r2.answers.some((a) => /^Done/.test(a)), "VERDICT1: a stopped run ends as not done", { done: r2.done, answers: r2.answers });
+    }
     ok(r.logs.some((t) => /^lean path: small task: calc\.py \+ 1 test file/.test(t)), "the log says why the lean path was taken", lean(r));
     fs.rmSync(d, { recursive: true, force: true });
   }

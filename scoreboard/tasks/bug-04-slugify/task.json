@@ -1,0 +1,12 @@
+{
+  "id": "bug-04-slugify",
+  "title": "Slug maker only replaces the first space",
+  "category": "bug fix",
+  "language": "python",
+  "difficulty": "easy",
+  "prompt": "slugify() in slug.py should turn a title into a URL slug: lower case, every group of characters that are not letters or digits becomes a single '-', and no '-' at the start or end. Example: '  Hello   World!  ' gives 'hello-world'. Right now it is wrong. Fix it using only the Python standard library.",
+  "files": [
+    "slug.py"
+  ],
+  "check": "check.py"
+}

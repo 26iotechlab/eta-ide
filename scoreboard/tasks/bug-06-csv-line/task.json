@@ -1,0 +1,12 @@
+{
+  "id": "bug-06-csv-line",
+  "title": "CSV line parser breaks on quoted commas",
+  "category": "bug fix",
+  "language": "python",
+  "difficulty": "medium",
+  "prompt": "parse_line() in csvline.py splits one CSV line into fields. It must handle quoted fields that contain commas, and doubled quotes inside quotes (\"\" means one quote). Fields are also stripped of spaces around them. Example: '\"a,b\",c' gives ['a,b', 'c']. An empty line gives ['']. Fix it using only the standard library.",
+  "files": [
+    "csvline.py"
+  ],
+  "check": "check.py"
+}

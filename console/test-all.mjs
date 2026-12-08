@@ -24,7 +24,7 @@ const SKIP = {
   "test-webmcp.mjs": "prints its results only, it has no pass/fail checks",
 };
 // Per-file time limit in seconds (default 120). A file that runs longer is stopped and counted as failed.
-const TIMEOUT = { "test-system.mjs": 420, "test-engine.mjs": 300, "test-security.mjs": 240, "test-ui-phase1.mjs": 180, "test-ui-phase2.mjs": 180, "test-ui-phase3.mjs": 180, "test-host.mjs": 180, "test-leftovers.mjs": 180, "test-hardening.mjs": 180, "test-cloudfirst.mjs": 180 };
+const TIMEOUT = { "test-leanbuild.mjs": 600, "test-leanrules.mjs": 600, "test-toe2.mjs": 240, "test-system.mjs": 420, "test-engine.mjs": 300, "test-security.mjs": 240, "test-ui-phase1.mjs": 180, "test-ui-phase2.mjs": 180, "test-ui-phase3.mjs": 180, "test-host.mjs": 180, "test-leftovers.mjs": 180, "test-hardening.mjs": 180, "test-cloudfirst.mjs": 180 };
 // Failures that existed BEFORE 2026-11-15 and are not fixed yet. They are shown every time, never hidden.
 // Do not add to this list to make a new failure go away: fix the code or the test instead.
 const KNOWN_FAIL = {}; // 2026-11-15: all 5 old test-system failures fixed, none left

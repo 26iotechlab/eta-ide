@@ -1,0 +1,38 @@
+// U8 test: the user's deny / allow command list. NO model, NO GPU. Run: node test-commandrules.mjs
+import fs from "fs"; import os from "os"; import path from "path";
+import { userCommandRule } from "./watchdog.mjs";
+import { Agent } from "./agent.mjs";
+let pass = 0, fail = 0;
+const check = (n, c, x = "") => { if (c) { pass++; console.log("  PASS  " + n); } else { fail++; console.log("  FAIL  " + n + (x ? " — " + x : "")); } };
+const R = { deny: ["git push", "npm publish", "docker *", "rm -rf node_modules"], allow: ["rmdir /s /q ..\other"] };
+const v = (c) => userCommandRule(c, R)?.verdict || null;
+check("plain deny", v("git push origin main") === "deny");
+check("deny ignores case and path of the program", v("GIT.exe push") === "deny" || v("C:\Program Files\Git\git.exe push") === "deny");
+check("deny inside a chain", v("npm test && git push") === "deny");
+check("deny inside bash -c", v("bash -c 'git push --force'") === "deny");
+check("deny inside powershell -Command", v("powershell -Command \"npm publish\"") === "deny");
+check("deny inside $( )", v("echo $(git push)") === "deny");
+check("deny after sudo", v("sudo docker run x") === "deny");
+check("wildcard word", v("docker compose up") === "deny");
+check("not a prefix: git status is fine", v("git status") === null);
+check("not a prefix: npm publishx is a different word", v("npm publishing") === null);
+check("empty rules do nothing", userCommandRule("git push", {}) === null && userCommandRule("git push", null) === null);
+check("allow works for the exact single command", v("rmdir /s /q ..\other") === "allow");
+check("allow does NOT cover a longer command", v("rmdir /s /q ..\other ..\more") === null);
+check("allow does NOT cover a chain", v("rmdir /s /q ..\other && git status") === null);
+// through runHooks
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "eta-cr-")); fs.mkdirSync(path.join(root, ".eta"));
+fs.writeFileSync(path.join(root, ".eta", "commands.json"), JSON.stringify(R));
+const mk = (trusted) => ({ root, task: "tidy", hooks: [], trusted, watch: { note() {} } });
+const H = (a, cmd) => Agent.prototype.runHooks.call(a, "before", { tool: "run_command", args: { command: cmd } }, () => {});
+let o = await H(mk(false), "git push origin main");
+check("runHooks blocks a denied command even in an untrusted folder", o.blocked && /your own|user's own/i.test(o.reason), JSON.stringify(o).slice(0, 140));
+o = await H(mk(false), "rmdir /s /q ..\other");
+check("allow is ignored in an UNTRUSTED folder (still blocked by Eta's own check)", o.blocked === true, JSON.stringify(o).slice(0, 140));
+o = await H(mk(true), "rmdir /s /q ..\other");
+check("allow works in a trusted folder", o.blocked === false, JSON.stringify(o).slice(0, 140));
+o = await H(mk(true), "rm -rf /");
+check("allow never lowers the hard floor", o.blocked === true);
+o = await H(mk(true), "npm test");
+check("normal commands pass", o.blocked === false);
+console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

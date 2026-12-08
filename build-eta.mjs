@@ -134,7 +134,7 @@ for (const f of ["package.json", "LICENSE", "NOTICE", "media", "themes"]) cp(pat
   esb.buildSync({ entryPoints: [path.join(XS, "src", "extension.ts")], bundle: true, format: "cjs", platform: "node", target: "node18",
     outfile: path.join(XO, "dist", "extension.js"), external: ["vscode", "playwright-core"], minify: true, logLevel: "error" }); }
 for (const e of LANG_EXTS) cp(path.join(LAYER, "lang", e), path.join(EXT, e));
-const SKIP = /[\\/](\.hf-cache|\.sys-sandbox|\.test-sandbox|\.eta|\.git)([\\/]|$)|[\\/](test-[^\\/]*|uitest|genimgs|hardimg\d*)\.mjs$|[\\/]drive-kanban\.cjs$|\.log$/;
+const SKIP = /[\\/](\.hf-cache|\.sys-sandbox|\.test-sandbox|\.eta|\.git)([\\/]|$)|[\\/](test-[^\\/]*|uitest|genimgs|hardimg\d*)\.mjs$|[\\/]drive-kanban\.cjs$|\.log$|\.(bak|before)[^\\/]*$/;
 cp(path.join(ROOT, "console"), path.join(EXT, "eta-agent", "console"), (s) => !SKIP.test(s));
 // Python for Eta Engine (UPGRADE E1, 2026-11-13). The engine's launcher needs Python 3 (standard library only). Without it a PC that has no
 // Python failed on the first start. We ship python.org's "embeddable" package (about 11 MB, 22 MB unpacked, PSF licence) in console/python.

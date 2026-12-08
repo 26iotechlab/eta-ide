@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+const load = (f) => import(pathToFileURL(path.resolve(f)).href);
+const { daysInMonth, daysInYear } = await load("src/calendar.mjs");
+assert.equal(daysInMonth(2024, 2), 29);
+assert.equal(daysInMonth(2023, 2), 28);
+assert.equal(daysInMonth(1900, 2), 28);
+assert.equal(daysInMonth(2000, 2), 29);
+assert.equal(daysInMonth(2024, 1), 31);
+assert.equal(daysInMonth(2024, 4), 30);
+assert.equal(daysInYear(2024), 366);
+assert.equal(daysInYear(2100), 365);

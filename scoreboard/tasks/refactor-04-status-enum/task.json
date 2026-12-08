@@ -1,0 +1,12 @@
+{
+  "id": "refactor-04-status-enum",
+  "title": "Replace status strings with an Enum",
+  "category": "small refactor",
+  "language": "python",
+  "difficulty": "medium",
+  "prompt": "orders.py uses the raw strings 'pending', 'paid' and 'shipped' in many places. Refactor: add class Status(str, Enum) with PENDING, PAID and SHIPPED (values are those same strings) and use it inside next_status, can_cancel and label, so each raw string appears only once in the file (in the Enum). The functions must still accept plain strings and return the same results as before (next_status returns Status members, which still equal the old strings). Unknown statuses must still raise ValueError.",
+  "files": [
+    "orders.py"
+  ],
+  "check": "check.py"
+}

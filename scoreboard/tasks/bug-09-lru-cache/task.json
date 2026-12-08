@@ -1,0 +1,12 @@
+{
+  "id": "bug-09-lru-cache",
+  "title": "LRU cache evicts the wrong item",
+  "category": "bug fix",
+  "language": "python",
+  "difficulty": "medium",
+  "prompt": "LRUCache in lru.py should evict the least recently used key. Reading a key with get() and updating a key with put() must both count as use. Right now the wrong key is evicted in those cases. Fix it.",
+  "files": [
+    "lru.py"
+  ],
+  "check": "check.py"
+}

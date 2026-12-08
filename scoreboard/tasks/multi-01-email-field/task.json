@@ -1,0 +1,14 @@
+{
+  "id": "multi-01-email-field",
+  "title": "Add an email field across three files",
+  "category": "multi-file change",
+  "language": "javascript",
+  "difficulty": "medium",
+  "prompt": "Add an optional email to users across src/user.mjs, src/validate.mjs and src/format.mjs. createUser(name, age, email) puts an email key in the user ONLY when an email is given. validateUser adds the error 'email is invalid' when email is present but is not a string with an '@' followed later by a '.'. formatUser shows the email in angle brackets after the age when present: 'Ann (30) <ann@example.com>'. Users without email behave exactly as before.",
+  "files": [
+    "src/user.mjs",
+    "src/validate.mjs",
+    "src/format.mjs"
+  ],
+  "check": "check.mjs"
+}

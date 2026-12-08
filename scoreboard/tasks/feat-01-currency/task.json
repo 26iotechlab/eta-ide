@@ -1,0 +1,12 @@
+{
+  "id": "feat-01-currency",
+  "title": "Add currency to formatPrice",
+  "category": "add a feature",
+  "language": "javascript",
+  "difficulty": "easy",
+  "prompt": "formatPrice(cents) in src/price.mjs always uses the dollar sign. Add an optional second argument currency: 'USD' (symbol $, the default), 'EUR' (symbol €) and 'GBP' (symbol £). Any other currency must throw an Error. Negative amounts put the minus sign first, for example '-€19.99'. Existing behaviour must not change.",
+  "files": [
+    "src/price.mjs"
+  ],
+  "check": "check.mjs"
+}

@@ -19,7 +19,9 @@ import { listCatalog, addCatalogTool } from "./catalog.mjs";
 import { Host, recommendFor, fitFor } from "./host.mjs";
 import { listCustom, createItem, deleteItem, previewImport, commitImport, readItem, writeItem, testItem } from "./customize.mjs";
 import { lspAvailable, diagnostics as lspDiagnostics } from "./lsp.mjs";
-import { loadSkills, fileDeps, depGraph, ruleSkills, isLocalBase, detectTestCmd } from "./agent.mjs";
+import { loadSkills, fileDeps, depGraph, ruleSkills, isLocalBase, detectTestCmd, isTestFile } from "./agent.mjs";
+import { oldTestsStillPass, newTestFiles } from "./regressiongate.mjs";
+import { snapshotIsFull } from "./watchdog.mjs";
 import { continueRequest } from "./runstate.mjs";
 import { onMeter, resetMeter, meterHold, meterRelease, meterContext } from "./meter.mjs";
 import { autoApproveDefault } from "./defaults.mjs";
@@ -463,7 +465,17 @@ function spawn({ task, display, workspace, autoApprove, model, memoryModel, maxS
     // regression gate
     if (bcmd && base?.ok) {
       const after = await sh(root, bcmd, 120000);
-      if (!after.ok) emit(run, { type: "regression", text: `'${bcmd}' PASSED before this run but FAILS now — the agent likely broke existing behaviour. Consider Revert.`, detail: after.out.slice(-800) });
+      if (!after.ok) {
+        // AUDIT 2026-12-07 (task 10): the whole-project command also runs the test files the agent wrote in THIS run. When only those fail, the old code
+        // is fine, and "the agent likely broke existing behaviour" was a false alarm. So the command is run once more WITHOUT the agent's new test files.
+        let old = { ran: false, ok: null, out: "", files: [] };
+        try {
+          const mine = newTestFiles({ created: [...(agent.createdFiles || [])], written: [...(agent.files || [])], snap: agent._startSnap, snapFull: snapshotIsFull(agent._startSnap), isTest: isTestFile });
+          old = await oldTestsStillPass({ root, cmd: bcmd, newTests: mine, sh: (c) => sh(root, c, 120000) });
+        } catch {}
+        if (old.ran && old.ok) emit(run, { type: "log", text: `check after the run: '${bcmd}' fails only with the ${old.files.length} new test file${old.files.length === 1 ? "" : "s"} this run wrote (${old.files.filter((_, i) => i < 4).join(", ")}). Without them the old tests still pass, so nothing old was broken; the new tests are the part that is not done.` });
+        else emit(run, { type: "regression", text: `'${bcmd}' PASSED before this run but FAILS now — the agent likely broke existing behaviour. Consider Revert.`, detail: (old.ran ? old.out : after.out).slice(-800) });
+      }
     }
     broadcast({ type: "runSettled", id }); // ACP bridge: nothing more comes for this run. No runId field on purpose: the UI ignores it.
   })();
@@ -1057,6 +1069,34 @@ const server = http.createServer(async (req, res) => {
         if (u.pathname === "/api/custom/write") return json(res, await writeItem(b));
         if (u.pathname === "/api/custom/commit") return json(res, await commitImport(b));
       } catch (e) { return json(res, { error: String(e.message || e) }, 400); }
+    }
+    // U8 (2026-12-03): what Eta remembers about a project, in plain view. The notes are the markdown files in <project>/.eta/brain.
+    // GET lists them with their text; POST { ws, file, text } replaces one file (text "" deletes it). Only simple *.md names are allowed.
+    if (req.method === "GET" && u.pathname === "/api/memory") {
+      const ws = u.searchParams.get("ws"); if (!ws) return json(res, { error: "ws required" }, 400);
+      const dir = path.join(ws, ".eta", "brain"); let files = [];
+      try { for (const f of (await fsp.readdir(dir)).filter((f) => /^[w.-]+.md$/.test(f))) { const text = await fsp.readFile(path.join(dir, f), "utf8"); files.push({ file: f, bytes: text.length, text: text.slice(0, 60000) }); } } catch {}
+      return json(res, { ok: true, files });
+    }
+    if (req.method === "POST" && u.pathname === "/api/memory") {
+      const b = await body(req); if (!b.ws || typeof b.file !== "string" || typeof b.text !== "string") return json(res, { error: "ws, file and text required" }, 400);
+      if (!/^[w.-]+.md$/.test(b.file) || b.file.includes("..")) return json(res, { error: "file must be a simple .md name" }, 400);
+      const dir = path.join(b.ws, ".eta", "brain"); await fsp.mkdir(dir, { recursive: true });
+      if (b.text === "") { try { await fsp.unlink(path.join(dir, b.file)); } catch {} return json(res, { ok: true, deleted: true }); }
+      await fsp.writeFile(path.join(dir, b.file), b.text, "utf8"); return json(res, { ok: true });
+    }
+    // U8: the user's command deny / allow list (.eta/commands.json). GET returns it; POST { ws, deny: [], allow: [] } saves it.
+    if (req.method === "GET" && u.pathname === "/api/command-rules") {
+      const ws = u.searchParams.get("ws"); if (!ws) return json(res, { error: "ws required" }, 400);
+      let r = { deny: [], allow: [] }; try { r = JSON.parse(await fsp.readFile(path.join(ws, ".eta", "commands.json"), "utf8")); } catch {}
+      return json(res, { ok: true, deny: Array.isArray(r.deny) ? r.deny : [], allow: Array.isArray(r.allow) ? r.allow : [] });
+    }
+    if (req.method === "POST" && u.pathname === "/api/command-rules") {
+      const b = await body(req); if (!b.ws) return json(res, { error: "ws required" }, 400);
+      const clean = (x) => (Array.isArray(x) ? x : []).map((s) => String(s).trim()).filter(Boolean).slice(0, 200);
+      await fsp.mkdir(path.join(b.ws, ".eta"), { recursive: true });
+      await fsp.writeFile(path.join(b.ws, ".eta", "commands.json"), JSON.stringify({ deny: clean(b.deny), allow: clean(b.allow) }, null, 2), "utf8");
+      return json(res, { ok: true });
     }
     if (req.method === "GET" && u.pathname === "/api/rules") {
       const ws = u.searchParams.get("ws"); if (!ws) return json(res, { error: "ws required" }, 400);

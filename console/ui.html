@@ -909,7 +909,7 @@ html.embed #cust .ms,html.embed #cust .ds,html.embed #cust .mrow .fit{font-size:
 html.embed #chatlog,#chatlog{padding-left:max(14px,calc((100% - 820px)/2));padding-right:max(14px,calc((100% - 820px)/2))}
 #chatin{width:calc(100% - 32px);max-width:820px;margin:0 auto 16px;box-sizing:border-box}
 .work .wshot{max-height:240px;width:auto;object-fit:cover;object-position:top left}
-/* 2026-11-15 roundtable round 3: always-visible agent count + Agent map (idea from the Claude Code panel's agent pill) */
+/* 2026-11-15 roundtable round 3: always-visible agent count + Agent map */
 .agpill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--border2);border-radius:999px;background:transparent;color:var(--txt2);font:11.5px var(--ui);cursor:pointer;white-space:nowrap}
 .agpill:hover{border-color:var(--txt3);color:var(--txt)}
 .agpill .agdot{width:7px;height:7px;border-radius:50%;background:var(--txt3);opacity:.6}
@@ -929,6 +929,19 @@ html.embed #chatlog,#chatlog{padding-left:max(14px,calc((100% - 820px)/2));paddi
 .agc .agt{margin-left:auto;font-size:11.5px;color:var(--txt3);white-space:nowrap}
 .agmap-empty{font-size:12.5px;color:var(--txt3);padding:8px 0}
 .work .ansft{display:flex;gap:10px;align-items:center;margin-top:4px;font-size:10.5px;color:var(--w-dim);opacity:.7}.work .anscopy{background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0}.work .anscopy:hover{text-decoration:underline}
+/* ---- chat panel polish 2026-12-04 (IDE panel only): readable commands, answer stands out, no box-in-box ---- */
+html.embed .work{border:0;background:none;padding:2px 2px 8px 2px;border-radius:0}
+html.embed .work::before{display:none}
+html.embed .work .whead::before{display:none}
+html.embed .work .cmdblk{background:rgba(127,127,127,.07);border-radius:8px}
+html.embed .work .cmdhead{flex-wrap:wrap;row-gap:4px}
+html.embed .work .cmdp{flex:1 1 auto}
+html.embed .work .cmdc{order:3;flex:1 0 100%;min-width:0;word-break:normal;overflow-wrap:anywhere}
+html.embed .work .cmdhead .cpbtn{margin-left:0}
+html.embed .work .wans{background:none;border:0;border-top:1px solid var(--w-line2);border-radius:0;padding:10px 2px 2px;margin:10px 0 4px;font-size:13.5px;line-height:1.6}
+html.embed .work .wans.wans-honest{border-top-color:var(--red)}
+html.embed .work .werr{background:rgba(244,135,113,.09);border-left:3px solid var(--red);border-radius:6px;padding:6px 10px;margin:6px 0}
+html.embed #agpill:not(.on){display:none}
 </style>
 </head>
 <body>
@@ -2044,7 +2057,7 @@ function mdBlock(src){
   }
   flush(); return out.join("");
 }
-// live terminal block per command — Claude-Code style: $ command, then its output
+// live terminal block per command: $ command, then its output
 const cmdBlocks={};
 // Runs that already printed an HONEST answer ("Not fully complete — 5/7 passing, …") must not
 // then repeat the exact same failures in a "Finished with unresolved issues" box. Saying it
@@ -2276,7 +2289,7 @@ async function showProof(id, host){
   proofHosts[id]=host;
   let r; try{ r=await(await fetch("/api/proof?runId="+encodeURIComponent(id))).json(); }catch(e){ r={error:"Could not reach the engine."}; }
   if(r.error||r.ok===false){ host.innerHTML='<div class="hkdim">Proof card: '+esc(r.error||"could not load it.")+'</div>'; return; }
-  const T=r.tests||{}, F=r.files||{}, U=r.undo||{}, P=r.privacy||{}, list=F.list||[];
+  const T=r.tests||{}, F=r.files||{}, U=r.undo||{}, P=r.privacy||{}, O=r.open||{}, list=F.list||[];
   const tMark=T.status==="passed"?"✓":T.status==="failed"?"✗":"–", pMark=P.local===true?"✓":P.local===false?"⚠":"?";
   const rows=list.slice(0,12).map(f=>'<div class="hkdim">'+esc(f.file)+(f.counted?' <span class="badd">+'+(f.added||0)+'</span> <span class="brem">−'+(f.removed||0)+'</span>':'')+(f.status==="added"||f.status==="deleted"?' · '+esc(f.status):'')+'</div>').join("")
     +(list.length>12?'<div class="hkdim">… and '+(list.length-12)+' more</div>':'');
@@ -2284,6 +2297,7 @@ async function showProof(id, host){
     +'<div class="pc-tests">'+tMark+' '+esc(T.text||"")+'</div>'
     +'<div class="pc-files">'+esc(F.text||"")+'</div>'+rows
     +'<div class="pc-net">'+pMark+' '+esc(P.text||"")+'</div>'
+    +(O.text?'<div class="pc-open">'+((O.items||[]).length?'⚠':'✓')+' '+esc(O.text)+'</div>':'')
     +(U.available?'<div><button class="btn g">Undo this run</button></div>':'<div class="hkdim">'+esc(U.text||"")+'</div>');
   const b=host.querySelector("button"); if(b) b.onclick=(ev)=>undoRun(id,ev.target);
 }
@@ -2523,8 +2537,8 @@ const HVERD={good:"fast enough",workable:"slow but workable",tooslow:"too slow f
 function fmtLeft(s){ if(!s) return ""; return s>5400?(Math.round(s/360)/10)+" h left":s>90?Math.round(s/60)+" min left":s+" s left"; }
 function hostChip(){ const st=window._hostSt, el=$("chatin-model"); if(!el||!st||!st.active) return;
   if(window._health&&window._health.cloud) return; // a cloud model is in use: the chip keeps the "cloud" status text
-  const m={ready:["on",st.label],loading:["warn","Loading "+st.label],downloading:["warn","Downloading "+st.percent+"%"],sleeping:["idle",st.label+" (asleep)"],restarting:["warn","Restarting\u2026"],paused:["warn","Paused "+st.percent+"%"],error:["bad","Model problem"],stopped:["idle","Stopped"],"needs-download":["warn","Download needed"]}[st.status]||["",st.label];
-  el.innerHTML='<span class="cmdot"></span>'+esc(m[1]); el.className="chatin-model"+(m[0]==="on"?" on":""); el.dataset.hs=m[0]; el.title="Model: "+st.label+". Click to manage models."; }
+  const m={ready:["on",st.label],loading:["warn","Loading "+st.label],downloading:["warn","Model "+st.percent+"%"],sleeping:["idle",st.label+" (asleep)"],restarting:["warn","Restarting\u2026"],paused:["warn","Paused "+st.percent+"%"],error:["bad","Model problem"],stopped:["idle","Stopped"],"needs-download":["warn","Download needed"]}[st.status]||["",st.label];
+  el.innerHTML='<span class="cmdot"></span>'+esc(m[1]); el.className="chatin-model"+(m[0]==="on"?" on":""); el.dataset.hs=m[0]; el.title=(st.status==="downloading"?"Downloading the model: "+st.percent+"%. ":"Model: "+st.label+". ")+"Click to manage models."; }
 function onHost(st){ window._hostSt=st; if(hostData) hostData.state=st; hostChip();
   const p=$("cn-reco-prog"); if(p){ p.textContent=st.status==="downloading"?(st.percent+"% \u00b7 "+st.doneGB+" of "+st.totalGB+" GB \u00b7 "+st.speedMBs+" MB/s \u00b7 "+fmtLeft(st.etaS)):(st.status==="error"?st.error:st.message||""); }
   if($("cust").classList.contains("on")&&custTab==="models") modelsRender(); }
@@ -2734,7 +2748,7 @@ function tlPush(who,txt){
   d.innerHTML='<span class="tt">'+new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+'</span><span class="tw">'+esc(who)+'</span><span class="tx2">'+esc(txt)+'</span>';
   b.appendChild(d); while(b.children.length>60) b.removeChild(b.firstChild); b.scrollTop=b.scrollHeight;
 }
-/* ---- live code generation + diff cards (Claude Code-style) ---- */
+/* ---- live code generation + diff cards ---- */
 const genBlocks={};
 function genBlock(id,file){
   const k=id+"|"+file;

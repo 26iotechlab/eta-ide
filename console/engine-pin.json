@@ -2,8 +2,23 @@
   "name": "Colibri",
   "version": "2.1.0",
   "source": "https://github.com/JustVugg/colibri",
-  "created": "2026-11-13T02:51:24.092Z",
+  "created": "2026-12-08T19:35:10.090Z",
   "files": [
+    {
+      "path": "ETA-CHANGES.txt",
+      "size": 766,
+      "sha256": "d0564ce7928da103242458b2e99551164a69de5d54c49f9b1f08fac8cc4f1d71"
+    },
+    {
+      "path": "LICENSE-colibri.txt",
+      "size": 11547,
+      "sha256": "9ea6cc77b055633d995e4048791514cbde8d69baa53a63afa9af600196809ac9"
+    },
+    {
+      "path": "NOTICE-colibri.txt",
+      "size": 690,
+      "sha256": "248aca262b37fd19c749b276b7b61aa05c97cc3a2c0c409296af5a8400edc654"
+    },
     {
       "path": "autotune.py",
       "size": 29442,
@@ -43,6 +58,11 @@
       "path": "doctor.py",
       "size": 50772,
       "sha256": "15e674411ab25b612f84ea6fd954ca9969606839e552e95c3935b98fc472238e"
+    },
+    {
+      "path": "eta-window-fix.patch",
+      "size": 1858,
+      "sha256": "17e0ad778061abba21f5eafc0d128d4ed56541fff4c82a7bc2c004aa1a1f87f9"
     },
     {
       "path": "family_registry.py",
@@ -101,8 +121,8 @@
     },
     {
       "path": "qwen36.exe",
-      "size": 3590462,
-      "sha256": "31af27c7716b3202e32c898764023ac879f98d5ecbf8ea36841f47dd3702d125"
+      "size": 3238245,
+      "sha256": "14a3be5e1c91a878e15e0f22df46403b5a7ded9ad9797b4204699c95eada41c2"
     },
     {
       "path": "qwen38.exe",

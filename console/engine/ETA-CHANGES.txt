@@ -1,0 +1,13 @@
+Eta IDE changes to the Colibri engine (Apache License 2.0, see LICENSE-colibri.txt and NOTICE-colibri.txt)
+
+qwen36.exe is built from Colibri v2.1.0 (https://github.com/JustVugg/colibri, tag v2.1.0)
+with ONE change, made by 26io Techlab for Eta IDE on 2026-12-09:
+
+  c/backend_vulkan.c, function alloc_hostvis_mt:
+  when the small host-visible graphics-memory window (cards without Resizable BAR) refuses a
+  buffer, the engine retries once in system memory the card reads over PCIe, instead of
+  switching the GPU expert tier off. COLI_VK_WINDOW_FALLBACK=0 turns the change off.
+  The exact change is in eta-window-fix.patch.
+
+Built with MSYS2 UCRT64 gcc 16.2.0: make qwen36.exe XDNA=1 VK=1
+All other files in this folder are unchanged Colibri v2.1.0 release files.

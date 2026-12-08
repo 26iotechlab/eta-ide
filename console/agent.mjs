@@ -1,4 +1,4 @@
-// Eta IDE engine v2 — Claude Code's architecture, adapted for a WEAK local model.
+// Eta IDE engine v2 — an agent architecture adapted for a WEAK local model.
 // Eta (~9B) isn't smart enough alone, so a society of specialist agents makes it
 // reliable (research-backed: Aider edit-format benchmarks, constrained decoding,
 // execution-based verification, test-time compute):
@@ -22,9 +22,19 @@ import { judgeReply, gateMode, ENDINGS, endingDone, endingText, normEnding, cutT
 import { saveRunState, loadRunState, unfinishedSteps, clearRunState, acquireRunLock, releaseRunLock } from "./runstate.mjs";
 import { fileURLToPath } from "url";
 import { atomicWrite } from "./atomicwrite.mjs";
+import { testsOfExistingRoute, topLevelNames, missingNames, looksLikePython, makeMutants, TESTS_OF_EXISTING_RULES, testsOfExistingRules, testsOfExistingPrompt, trimCutTail, dropTestsByName, testNameAtLine, syntaxErrorLine, failingTests, mergeNewTests, testsToAddRules, testsToAddPrompt } from "./testsofexisting.mjs";
+import { leanGeneralRoute, LEANG_SYSTEM, leangSystemFor, mainLang, LEANG_ROUNDS, LEANG_BUDGET_MS, leanGeneralBetter, leanGeneralAccept, specExampleGaps, taskMustGaps, failedTestNames, dropTestFunctions, leanRunaway, LEANG_SYSTEM_CODE, LEANG_SYSTEM_TESTS, leanGeneralTestsPrompt, leanGeneralPrompt, leanGeneralMayWrite, leanNoChange, leanGeneralRepairMsg, LEANG_EDIT_TEXT } from "./leangeneral.mjs";
+import { splitTaskRules, ruleEntry, ruleHeader, LEANG_SYSTEM_RULE, leanRulePrompt, testFuncNames, ruleTestsToDrop, fixNearMissLiterals, oldRunArgs, oldRunsText, ruleCallsFrom, ruleCoverage, uncheckedRulesText, checkedRulesText, ruleWhyFrom, slimRuleTestForPrompt, RULE_START_PY, leanRuleNextPrompt, joinStarted } from "./leanrules.mjs";
+import { detectRulePlan, classifyProbe, toolVersion } from "./leanlangs.mjs";
+import { BUILD_DIR, fillRoot, resolveExe } from "./leanbuild.mjs";
+import { isHonestAnswer, settleDone } from "./finalstatus.mjs";
+import { decideVerdict, verdictText, FACT_KINDS, checkHintFor, crashesInChanged } from "./verdict.mjs";
+import { isRefactorTask, oldCodeCopy, failedOnOld, pyTestNames } from "./oldcode.mjs";
+import { cappedStreamCall, speedNote, serverSpeed, progressCap } from "./cappedcall.mjs";
+import { rescueToolCall } from "./toolrescue.mjs";
 import { redact } from "./redact.mjs"; // 2026-11-15c: write_file and edit_file land files with temp-file + rename
 import crypto from "crypto";
-import { exec, execFile, execFileSync } from "child_process";
+import { exec, execFile, execFileSync, spawnSync } from "child_process";
 import { checkPage, renderPdf, screenshotPage } from "./browser.mjs";
 import { visualRank } from "./visualrag.mjs";
 import { buildDocx, buildXlsx, csvToRows, readDocx, readXlsx, readPdf, readEpub } from "./docgen.mjs";
@@ -39,8 +49,8 @@ import { meterBegin, meterDelta, meterEnd, usageOf } from "./meter.mjs";
 import { classifyCommand, runShell, cleanOutput, startProcess, readProcess, stopProcess, stopAllFor, TERMINAL_RULES } from "./terminal.mjs";
 import { searchWeb, fetchPage } from "./websearch.mjs";
 import { langOfPath, isCodeFile, isBraceLang, isTestPathAny, braceTopBlocks, braceStubs, langStubMarker, runSyntaxCheck, codeFrames, compiledFailNames, UNSUPPORTED_CODE_RE } from "./langs.mjs"; // STRONG2
-import { Watchdog, betterScore, spliceProblem, cutOffProblem, snapshotCode, contractQuoteProblems, specEvidenceGaps, libraryApiProblems, changedSince, snapshotIsFull, redGateVerdict, claimKind, projectTestLangs, wrongLanguageTest, testsAlreadyGiven, saveDrafts, testLangOf, untouchedTargets, projectLangs, wrongLanguageFile, testWeakening, taskAllowsTestChange, secretFindings, secretRefusal, destructiveCommand, hardcodedExpected, unknownSummaryNames, exactErrorStringGaps } from "./watchdog.mjs";
-import { extractFailures, failuresBlock, countFailing, expectedErrorStrings } from "./failtext.mjs";
+import { Watchdog, betterScore, spliceProblem, cutOffProblem, snapshotCode, contractQuoteProblems, specEvidenceGaps, libraryApiProblems, changedSince, snapshotIsFull, redGateVerdict, claimKind, projectTestLangs, wrongLanguageTest, testsAlreadyGiven, saveDrafts, testLangOf, untouchedTargets, projectLangs, wrongLanguageFile, testWeakening, taskAllowsTestChange, secretFindings, secretRefusal, destructiveCommand, shellRisk, userCommandRule, hardcodedExpected, unknownSummaryNames, exactErrorStringGaps } from "./watchdog.mjs";
+import { extractFailures, failuresBlock, countFailing, expectedErrorStrings, noTestsRan } from "./failtext.mjs";
 import { vocabLocalize, symbolMap, contractNamedFiles, contractHedges, testsExpected, numberedItems } from "./localize.mjs";
 // STRONG1 (2026-11-16) limits: share of the run budget the optional phases may use before the first file write (#8),
 // how many changed files a reviewer "parse error" claim is checked against (#3), how many failures lead a repair prompt (#6).
@@ -55,7 +65,7 @@ export const provider = {
   key: "", model: process.env.ETA_MODEL || "",
   kind: "ollama",                        // "ollama" | "openai" | "anthropic" | "gemini"
   completionModel: "",                   // optional dedicated fast FIM model for Tab-autocomplete
-  // OPTIONAL cloud fallback (Claude/Gemini/ChatGPT): the ONLY escalation target — used
+  // OPTIONAL cloud fallback (a cloud model): the ONLY escalation target — used
   // as a last resort when the single local model is exhausted, and ONLY if the user set
   // it (users with no cloud budget stay 100% local). {base, key, kind, model} or null.
   cloudFallback: null,
@@ -316,16 +326,16 @@ async function llmChatInner({ model, messages, tools, json, numCtx, maxTokens, t
 }
 
 // Streaming chat (chat panel + live code generation) — yields deltas. Both protocols.
-export async function chatStream(messages, onDelta, model, numCtx = 8192, maxTokens) {
+export async function chatStream(messages, onDelta, model, numCtx = 8192, maxTokens, opts = {}) {
   const id = meterBegin(); const u = {};
-  try { await chatStreamInner(messages, (t) => { meterDelta(id); onDelta(t); }, model, numCtx, maxTokens, u); return { finish: u.finish || "" }; }
+  try { await chatStreamInner(messages, (t) => { meterDelta(id); onDelta(t); }, model, numCtx, maxTokens, u, opts); return { finish: u.finish || "", timings: u.timings || null }; }
   finally { meterEnd(id, u.v || (Number.isFinite(u.written) ? { read: u.read || 0, written: u.written } : null)); }
 }
-async function chatStreamInner(messages, onDelta, model, numCtx = 8192, maxTokens, u = {}) {
+async function chatStreamInner(messages, onDelta, model, numCtx = 8192, maxTokens, u = {}, opts = {}) {
   if (provider.kind === "anthropic") {
     const { sys, rest } = splitSystem(messages);
-    const r = await fetch(`${anthBase()}/messages`, { method: "POST", headers: anthHeaders(),
-      body: JSON.stringify({ model: model || provider.model, max_tokens: maxTokens || 4096, temperature: 0.3, stream: true,
+    const r = await fetch(`${anthBase()}/messages`, { method: "POST", headers: anthHeaders(), ...(opts.signal ? { signal: opts.signal } : {}),
+      body: JSON.stringify({ model: model || provider.model, max_tokens: maxTokens || 4096, temperature: opts.temperature ?? 0.3, stream: true,
         messages: rest.map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content ?? "") })),
         ...(sys ? { system: [{ type: "text", text: sys, cache_control: { type: "ephemeral" } }] } : {}) }) });
     if (!r.ok || !r.body) throw new Error(redact(`Anthropic ${r.status}: ${(await r.text().catch(() => "")).slice(0, 160)}`));
@@ -349,9 +359,9 @@ async function chatStreamInner(messages, onDelta, model, numCtx = 8192, maxToken
   if (provider.kind === "gemini") {
     const { sys, rest } = splitSystem(messages);
     const url = `${gemBase()}/models/${encodeURIComponent(model || provider.model)}:streamGenerateContent?alt=sse`;
-    const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": provider.key || "" },
+    const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": provider.key || "" }, ...(opts.signal ? { signal: opts.signal } : {}),
       body: JSON.stringify({ contents: rest.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: String(m.content ?? "") }] })),
-        ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), generationConfig: { temperature: 0.3, ...(maxTokens ? { maxOutputTokens: maxTokens } : {}) } }) });
+        ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), generationConfig: { temperature: opts.temperature ?? 0.3, ...(maxTokens ? { maxOutputTokens: maxTokens } : {}) } }) });
     if (!r.ok || !r.body) throw new Error(`Gemini ${r.status}`);
     const dec = new TextDecoder(); let buf = "";
     for await (const chunk of r.body) {
@@ -369,8 +379,8 @@ async function chatStreamInner(messages, onDelta, model, numCtx = 8192, maxToken
   if (provider.kind === "openai") {
     // stream_options.include_usage: the server sends the exact token count in a last chunk (meter.mjs).
     // A server that refuses the extra field gets the plain request again.
-    const mk = (withUsage) => fetch(`${openaiBase()}/chat/completions`, { method: "POST", headers: hdrs(),
-      body: JSON.stringify({ model: model || provider.model, messages, stream: true, temperature: 0.3, ...localServerExtras(provider.base), ...(maxTokens ? { max_tokens: maxTokens } : {}), ...(withUsage ? { stream_options: { include_usage: true } } : {}) }) });
+    const mk = (withUsage) => fetch(`${openaiBase()}/chat/completions`, { method: "POST", headers: hdrs(), ...(opts.signal ? { signal: opts.signal } : {}),
+      body: JSON.stringify({ model: model || provider.model, messages, stream: true, temperature: opts.temperature ?? 0.3, ...localServerExtras(provider.base), ...(opts.extra && isLocalBase(provider.base) ? opts.extra : {}), ...(maxTokens ? { max_tokens: maxTokens } : {}), ...(withUsage ? { stream_options: { include_usage: true } } : {}) }) });
     let r = await mk(true);
     if (r.status === 400 || r.status === 422) r = await mk(false);
     if (!r.ok || !r.body) throw new Error(`LLM provider ${r.status}`);
@@ -379,7 +389,7 @@ async function chatStreamInner(messages, onDelta, model, numCtx = 8192, maxToken
       buf += dec.decode(chunk, { stream: true });
       let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         if (!line.startsWith("data:")) continue; const data = line.slice(5).trim(); if (data === "[DONE]") return;
-        try { const j = JSON.parse(data); const d = j.choices?.[0]?.delta?.content; if (d) onDelta(d); { const fr = j.choices?.[0]?.finish_reason; if (fr) u.finish = fr; } if (j.usage) u.v = usageOf.openai(j); recordPromptTiming(j); } catch {} }
+        try { const j = JSON.parse(data); const d = j.choices?.[0]?.delta?.content; if (d) onDelta(d); { const rc = j.choices?.[0]?.delta?.reasoning_content; if (rc && opts.onReasoning) opts.onReasoning(rc); } { const fr = j.choices?.[0]?.finish_reason; if (fr) u.finish = fr; } if (j.usage) u.v = usageOf.openai(j); recordPromptTiming(j); if (j.timings) u.timings = j.timings; } catch {} }
     }
     // BUG (2026-09-08): flush a final SSE line that arrived without a trailing newline (the
     // stream closed before a [DONE] sentinel / trailing "\n" -- not every OpenAI-compatible
@@ -394,7 +404,7 @@ async function chatStreamInner(messages, onDelta, model, numCtx = 8192, maxToken
     return;
   }
   const r = await fetch(`${provider.base}/api/chat`, { method: "POST", headers: hdrs(),
-    body: JSON.stringify({ model: model || provider.model, messages, stream: true, think: false, options: { num_ctx: numCtx, temperature: 0.3, ...(maxTokens ? { num_predict: maxTokens } : {}) } }) });
+    body: JSON.stringify({ model: model || provider.model, messages, stream: true, think: false, options: { num_ctx: numCtx, temperature: opts.temperature ?? 0.3, ...(maxTokens ? { num_predict: maxTokens } : {}) } }), ...(opts.signal ? { signal: opts.signal } : {}) });
   if (!r.ok || !r.body) throw new Error(`Ollama ${r.status}`);
   const dec = new TextDecoder(); let buf = "";
   for await (const chunk of r.body) {
@@ -460,7 +470,7 @@ export class Eta {
   }
 }
 const j = (s) => { try { return JSON.parse(s); } catch { return {}; } };
-function react(text) { const f = text.match(/```(?:json)?\s*([\s\S]*?)```/); const b = f ? f[1] : text; const s = b.indexOf("{"), e = b.lastIndexOf("}"); if (s < 0 || e < 0) return null; let o; try { o = JSON.parse(b.slice(s, e + 1)); } catch { return null; } const n = o.tool || o.name || o.action; return (typeof n === "string" && n) ? { name: n, args: o.args || o.arguments || o.parameters || {} } : null; }
+function react(text) { return rescueToolCall(text); } // 2026-12-04: toolrescue.mjs (two calls in one reply, <function=..> XML, trailing commas, string arguments)
 
 // ---------------- Tools ----------------
 const ONE_CALL_EDIT = process.env.ETA_ONE_CALL_EDIT === "1"; // A6 experiment, off by default
@@ -1066,7 +1076,7 @@ ${g}`); continue; } }
       if (body.length > 12000) { body = body.slice(0, 12000); clipped = true; }
       const note = clipped || s0 > 1 || e0 < total
         ? `[${args.path}: ${total} lines total, showing ${s0}-${e0}${clipped && e0 < total ? ` — call again with start_line=${e0 + 1} to continue (NOT start_line=${total}, that is the file's TOTAL line count, not a position to jump to)` : ""}]\n` : "";
-      return note + body;
+      return note + body + (s0 === 1 ? unseenMap(lines, e0, args.path) : "");
     }
     if (name === "list_dir") { log(`list_dir ${args.path || "."}`); const e = await fs.readdir(args.path ? abs(root, args.path) : root, { withFileTypes: true }); return e.filter((x) => !["node_modules", ".git", "dist", ".eta"].includes(x.name)).map((x) => x.isDirectory() ? x.name + "/" : x.name).join("\n") || "(empty)"; }
     if (name === "search") { if (!args.query) return "Error: 'query' is required."; log(`search "${args.query}"`); return filterSearchOutput(await search(root, args.query), cloud); }
@@ -1108,10 +1118,10 @@ ${g}`); continue; } }
         return ranked.map((r, i) => `${i + 1}. ${r.url} (visual match score ${r.score.toFixed(3)}) — screenshot saved at ${r.screenshot}`).join("\n");
       } catch (e) { return `visual_search failed: ${String(e?.message || e).slice(0, 160)}`; }
     }
-    // publish_artifact (2026-07-22): the Claude-Code-Artifact-style gap Eta had none of — a
+    // publish_artifact (2026-07-22): the artifact-style gap Eta had none of — a
     // model-invoked tool that turns an existing HTML/MD file into a real, openable link, not just
     // something read in chat. Purely local (served by Eta's own engine, .eta/artifacts.json is the
-    // slug->path registry) — deliberately NOT a cloud publish like claude.ai's Artifacts; that would
+    // slug->path registry) — deliberately NOT a cloud publish; that would
     // need real hosting infra this project doesn't have and doesn't need for a local-first IDE.
     if (name === "publish_artifact") {
       if (!args.path) return "Error: 'path' to the source .html or .md file is required.";
@@ -1747,7 +1757,11 @@ export async function detectTestCmd(root) {
     if (files.some((f) => NODE_TEST_NAME.test(f))) return "node --test";
     if (files.includes("test")) { try { if ((await fs.readdir(path.join(root, "test"))).some((f) => /\.(?:m|c)?js$/.test(f))) return "node --test"; } catch { /* unreadable */ } }
     // Tests named like wordy_test.py (Exercism's layout) are not found by the pattern "test*.py": use the right one
-    if (files.some((f) => /^test_.*\.py$/.test(f))) return 'python -m unittest discover -p "test*.py"';
+    if (files.some((f) => /^test_.*\.py$/.test(f))) { // AUDIT 2026-12-07: pytest-style files are invisible to unittest discover ("Ran 0 tests ... OK")
+      // pytest also runs unittest classes, but unittest never runs plain pytest-style tests: unittest only when EVERY file is unittest style
+      let allUni = true; for (const f of files.filter((x) => /^test_.*\.py$/.test(x))) { try { if (!/\bunittest\b/.test(await fs.readFile(path.join(root, f), "utf8"))) allUni = false; } catch {} }
+      return !allUni && pytestInstalled() ? "python -m pytest -q" : 'python -m unittest discover -p "test*.py"';
+    }
     if (files.some((f) => /_test\.py$/.test(f))) return _pytestOk ? "python -m pytest -q" : 'python -m unittest discover -p "*_test.py"';
     // LIVE-CAUGHT (boltons, 2026-07-23): real Python projects overwhelmingly keep tests in a
     // `tests/`/`test/` subdirectory, never at the repo root — the root-only scan above NEVER
@@ -2161,7 +2175,7 @@ export async function loadTrustedHooks(root, trustRoot, emit = () => {}) {
   return { trusted, hooks: trusted ? await loadHooks(root) : [] };
 }
 // Built-in safety hook (ON by default): block obviously destructive shell commands before they run.
-const DANGEROUS_CMD = /\brm\s+-[rf]{1,2}\s+([\/~]|\*|\.\s*$)|\brmdir\s+\/s|\bdel\s+\/[sfq]|\bformat\s+[a-z]:|\bmkfs\b|\bdd\s+if=|>\s*\/dev\/(sd|hd|null\/)|:\(\)\s*\{\s*:|\bgit\s+push\b.*--force\b|\bshutdown\b|\breboot\b/i;
+export const DANGEROUS_CMD = /\brm\s+-[rf]{1,2}\s+([\/~]|\*|\.\s*$)|\bformat\s+[a-z]:|\bmkfs\b|\bdd\s+if=|>\s*\/dev\/(sd|hd|null\/)|:\(\)\s*\{\s*:|\bgit\s+push\b.*--force(?!-with)\b|\bshutdown\b|\breboot\b/i;
 
 // SKILLS: reusable capability packages, built to the real Agent Skills open standard
 // (agentskills.io/specification — originated at Anthropic, since adopted by 40+ tools: Cursor,
@@ -2235,7 +2249,7 @@ export async function loadSkills(root) {
   }
   return out;
 }
-// AGENTS: a named role the user can call with "@name <task>". One markdown file, same shape as Claude
+// AGENTS: a named role the user can call with "@name <task>". One markdown file, same shape as other tools'
 // Code subagents: frontmatter (name, description) + the role's instructions as the body.
 export async function loadAgents(root) {
   // Order = priority (later overrides earlier): built in (shipped with the IDE) < all projects < this project.
@@ -2399,6 +2413,20 @@ export function pageRank(nodes, edges, personalize = null, { d = 0.85, iters = 2
 }
 
 // Extract defined symbols + referenced identifiers per file (regex, language-agnostic-ish).
+// U5 (2026-12-03): a read of a big file shows only a slice. Without a map of the rest, a small model reads slice after slice (or guesses
+// a line number). This lists the definitions in the part NOT shown, with line numbers, so the next read_file can jump to the right range.
+// Plain code, no model. Capped so the map itself never fills a small window.
+export function unseenMap(lines, shownEnd, rel = "", maxItems = 40) {
+  try {
+    if (!Array.isArray(lines) || shownEnd >= lines.length) return "";
+    const re = /^\s*(?:export\s+(?:default\s+)?)?(?:pub(?:\([a-z]+\))?\s+)?(?:async\s+)?(?:(def|function|class|func|fn|struct|enum|trait|impl|interface|type)\s+\(?([A-Za-z_$][\w$]*)|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\(|function))/;
+    const found = [];
+    for (let i = shownEnd; i < lines.length; i++) { const m = lines[i].match(re); if (m) found.push("  " + (i + 1) + ": " + (m[1] || "fn") + " " + (m[2] || m[3])); }
+    if (!found.length) return "";
+    const shown = found.slice(0, maxItems);
+    return "\n\n[Not shown yet in " + rel + " — definitions after line " + shownEnd + " (use read_file with start_line to jump):\n" + shown.join("\n") + (found.length > maxItems ? "\n  ... " + (found.length - maxItems) + " more" : "") + "]";
+  } catch { return ""; }
+}
 export function symbolsOf(src, rel) {
   const defs = new Set(), refs = new Set();
   const s = String(src || "");
@@ -2537,7 +2565,7 @@ const RESEARCH_MAX_AGE_DAYS = 30;
 class Memory {
   constructor(root, eta, model) { this.root = root; this.eta = eta; this.model = model; this.wm = ""; this.brainDir = path.join(root, ".eta", "brain"); }
   async brain() { try { const fl = await fs.readdir(this.brainDir); let x = ""; for (const f of fl.filter((f) => f.endsWith(".md"))) x += await fs.readFile(path.join(this.brainDir, f), "utf8") + "\n"; return x.slice(0, 4000); } catch { return ""; } }
-  // MICROCOMPACT (Claude Code's idea, ported): reclaim context for FREE — zero API calls.
+  // MICROCOMPACT: reclaim context for FREE — zero API calls.
   // Every tool result is pasted in at up to 4000 chars (~1000 tokens); on a 4096-token starter
   // context FOUR file reads fill the whole window and evict the actual task. But most of that is
   // already DEAD: a file read 15 steps ago and edited twice since is stale and wrong, yet still
@@ -3923,6 +3951,27 @@ export function closestLines(content, oldStr, minScore = 0.55) {
   if (best < minScore || bestAt < 0) return null;
   return { from: bestAt + 1, to: bestAt + ol.length, text: cl.slice(bestAt, bestAt + ol.length).join("\n"), score: best };
 }
+// Best place for the SEARCH lines in the file, by per-line likeness. Returns null unless the place is provable.
+export function fuzzyLineMatch(cl, olRaw) {
+  const ol = olRaw.slice(); while (ol.length && !ol[ol.length - 1].trim()) ol.pop(); while (ol.length && !ol[0].trim()) ol.shift();
+  if (ol.length < 2 || ol.length !== olRaw.length) return null; // single lines are too easy to confuse; blank edges: leave to old paths
+  const MIN_LINE = 0.75, MIN_AVG = 0.88, MARGIN = 0.08;
+  const scores = [];
+  for (let i = 0; i + ol.length <= cl.length; i++) {
+    let sum = 0, ok = true;
+    for (let j = 0; j < ol.length; j++) {
+      const s = lineLikeness(cl[i + j], ol[j]);
+      if (s < MIN_LINE || (cl[i + j].match(/\d+/g) || []).join(",") !== (ol[j].match(/\d+/g) || []).join(",")) { ok = false; break; } // numbers are meaning: they must match exactly
+      sum += s;
+    }
+    if (ok) scores.push({ at: i, avg: sum / ol.length });
+  }
+  if (!scores.length) return null;
+  scores.sort((a, b) => b.avg - a.avg);
+  if (scores[0].avg < MIN_AVG) return null;
+  if (scores.length > 1 && scores[0].avg - scores[1].avg < MARGIN) return null;
+  return scores[0];
+}
 export function applyOneEdit(content, oldStr, newStr) {
   if (oldStr == null || oldStr === "") return { ok: false, reason: "empty SEARCH block" };
   const first = content.indexOf(oldStr);
@@ -3949,6 +3998,23 @@ export function applyOneEdit(content, oldStr, newStr) {
       : newStr.split("\n").map((l) => (l.trim() && l.startsWith(searchIndent) ? fileIndent + l.slice(searchIndent.length) : l));
     const out = [...cl.slice(0, i), ...nl, ...cl.slice(i + ol.length)];
     return { ok: true, text: out.join("\n") };
+  }
+  // UPGRADE U1 (2026-12-03): typo-tolerant tier. A weak model often copies the lines with small slips
+  // (a dropped quote, a changed word, a missing bracket). Plain code accepts such a match ONLY when it
+  // can prove the place: at least 2 lines, every line close (>= 0.75), the average high (>= 0.88), and
+  // the best place clearly ahead of the second best (margin >= 0.08). Otherwise it falls through to the
+  // "did you mean" hint below, exactly as before. The replacement is re-indented like the tier above.
+  const fz = fuzzyLineMatch(cl, olRaw);
+  if (fz) {
+    const lead = (s) => s.match(/^[ \t]*/)[0];
+    const fileIndent = lead(cl[fz.at]), searchIndent = lead(olRaw[0]);
+    // A line the model left UNCHANGED (same text in SEARCH and REPLACE) must keep the file's REAL text, so the
+    // model's copy slip is never written into the file.
+    const realOf = new Map(); olRaw.forEach((l, j) => { if (l.trim()) realOf.set(l.trim(), cl[fz.at + j]); });
+    const nl = newStr.split("\n").map((l) => (l.trim() && realOf.has(l.trim()) ? realOf.get(l.trim())
+      : fileIndent === searchIndent ? l
+      : (l.trim() && l.startsWith(searchIndent) ? fileIndent + l.slice(searchIndent.length) : l)));
+    return { ok: true, fuzzy: true, score: fz.avg, text: [...cl.slice(0, fz.at), ...nl, ...cl.slice(fz.at + olRaw.length)].join("\n") };
   }
   const near = closestLines(content, oldStr);
   const already = String(newStr || "").trim().length > 6 && content.includes(String(newStr).trim());
@@ -4503,6 +4569,92 @@ export function leanRoute({ task, snap, testCmd, planApproval = false, resume = 
 }
 // The model's whole-file reply -> [{ rel, body }]. Tolerant like the bare benchmark driver: a file starts at "=== FILE: path ===" and
 // ends at "=== END ===", the next header, or the end of the reply. One target and no header: the largest fenced code block.
+// W4 (2026-12-07, run 5 task 10: the draft had to write 5 whole files, was cut at 600 s after 6624 characters and gave nothing usable;
+// on the reference answers, writing only the changed functions is 48% of the whole files there). An EDIT block carries only the top-level
+// functions, classes, imports, constants and the main block that are new or changed; plain code puts each one in place of the one with
+// the same name. Python only. Anything it cannot place for sure is refused, and the model is told to send the whole file instead.
+export function pyTopSegments(src) {
+  const text = String(src || "").replace(/\r\n/g, "\n");
+  const lines = text.split("\n"); if (lines.length && lines[lines.length - 1] === "") lines.pop();
+  const defAt = new Map(); for (const bl of topLevelBlocks(text + "\n")) defAt.set(bl.start, bl);
+  const tq = computeTripleQuoteLineStarts(lines.join("\n") + "\n");
+  const depthOf = (l) => { let d = 0, q = null; for (let k = 0; k < l.length; k++) { const c = l[k]; if (q) { if (c === "\\") { k++; continue; } if (c === q) q = null; continue; } if (c === "#") break; if (c === "'" || c === '"') { q = c; continue; } if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--; } return d; };
+  const segs = []; let i = 0;
+  while (i < lines.length) {
+    if (defAt.has(i)) {
+      const bl = defAt.get(i); const e = Math.min(bl.end, lines.length); let last = e;
+      while (last > i + 1 && !lines[last - 1].trim()) last--;
+      segs.push({ kind: "def", key: bl.name, text: lines.slice(i, last).join("\n") });
+      for (let k = last; k < e; k++) segs.push({ kind: "gap", key: "", text: lines[k] });
+      i = e; continue;
+    }
+    const l = lines[i];
+    if (!l.trim() || /^#/.test(l)) { segs.push({ kind: "gap", key: "", text: l }); i++; continue; }
+    if (/^\s/.test(l)) { segs.push({ kind: "other", key: "", text: l }); i++; continue; }
+    let j = i, depth = 0;
+    for (;;) {
+      depth += depthOf(lines[j]); const cont = depth > 0 || /\\\s*$/.test(lines[j]); j++;
+      if (j >= lines.length || defAt.has(j)) break;
+      if (cont || tq[j] || /^\s+\S/.test(lines[j]) || /^(?:elif|else|except|finally)\b/.test(lines[j])) continue;
+      if (!lines[j].trim()) { let k = j; while (k < lines.length && !lines[k].trim()) k++; if (k < lines.length && !defAt.has(k) && /^\s+\S/.test(lines[k])) { j = k; continue; } }
+      break;
+    }
+    const st = lines.slice(i, j).join("\n").replace(/\s+$/, "");
+    let kind = "other", key = "";
+    if (/^(?:import|from)\s/.test(l)) { kind = "import"; key = st.replace(/\s+/g, " "); }
+    else if (/^[rRbBuU]{0,2}(?:"|')/.test(l) && !segs.some((x) => x.kind !== "gap")) { kind = "doc"; key = "__doc__"; }
+    else if (/^if\s+__name__\s*==/.test(l)) { kind = "main"; key = "__main__"; }
+    else { const m = /^([A-Za-z_]\w*)\s*(?::[^=\n]*)?=(?!=)/.exec(l); if (m) { kind = "assign"; key = m[1]; } }
+    segs.push({ kind, key, text: st }); i = j;
+  }
+  return segs;
+}
+export function spliceTopLevelPy(old, edit) {
+  try {
+    const O = pyTopSegments(old), E = pyTopSegments(edit).filter((s) => s.kind !== "gap");
+    if (!E.length) return { error: "the EDIT block was empty" };
+    const bad = E.find((s) => s.kind === "other");
+    if (bad) return { error: `it has a top-level line that is not a whole function, class, import, constant or main block: "${cutText(String(bad.text).split("\n")[0].trim(), 80)}" (a method must be sent inside its complete class)` };
+    const id = (s) => s.kind + ":" + s.key;
+    const want = new Map(); for (const s of E) if (s.kind !== "import") want.set(id(s), s);
+    const oldIds = new Set(O.map(id)), haveImp = new Set(O.filter((s) => s.kind === "import").map((s) => s.key));
+    const newImports = E.filter((s) => s.kind === "import" && !haveImp.has(s.key));
+    const newAssigns = E.filter((s) => s.kind === "assign" && !oldIds.has(id(s)));
+    const newDefs = E.filter((s) => s.kind === "def" && !oldIds.has(id(s)));
+    const newMain = E.filter((s) => s.kind === "main" && !oldIds.has(id(s)));
+    const lastImport = O.map((s) => s.kind).lastIndexOf("import"), mainAt = O.findIndex((s) => s.kind === "main");
+    const out = []; const used = new Set();
+    const block = (arr) => { for (const s of arr) { while (out.length && out[out.length - 1] === "") out.pop(); if (out.length) out.push("", ""); out.push(s.text); } if (arr.length) out.push(""); };
+    const newDoc = E.filter((s) => s.kind === "doc" && !oldIds.has(id(s))); for (const s of newDoc) out.push(s.text, "");
+    if (lastImport < 0) { for (const s of newImports) out.push(s.text); for (const s of newAssigns) out.push(s.text); if (newImports.length || newAssigns.length) out.push(""); }
+    O.forEach((s, k) => {
+      if (k === mainAt && newDefs.length) { block(newDefs); newDefs.length = 0; out.push(""); }
+      if (want.has(id(s)) && !used.has(id(s))) { out.push(want.get(id(s)).text); used.add(id(s)); } else out.push(s.text);
+      if (k === lastImport) { for (const s2 of newImports) out.push(s2.text); if (newAssigns.length) { out.push(""); for (const s2 of newAssigns) out.push(s2.text); } }
+    });
+    block(newDefs); block(newMain);
+    const joined = out.join("\n").replace(/\n{4,}/g, "\n\n\n").replace(/\s+$/, "") + "\n";
+    return { text: /\r\n/.test(String(old)) ? joined.replace(/\n/g, "\r\n") : joined, replaced: [...used], added: [...newImports, ...newAssigns, ...E.filter((s) => s.kind === "def" && !oldIds.has(id(s))), ...newMain].map((s) => s.key || s.kind) };
+  } catch (e) { return { error: "it could not be read: " + cutText(String(e?.message || e), 120) }; }
+}
+// W5: an EDIT block can only replace or add pieces, never remove them. A task that asks to remove, rename or move code must get whole files,
+// or the old code silently stays while the visible tests still pass.
+export function taskRemovesCode(task) {
+  return /\b(remov\w*|delet\w*|drop(s|ped|ping)?|renam\w*|mov(e|es|ed|ing)|refactor\w*|deprecat\w*|eliminat\w*|get rid of|strip(s|ped)? out|no longer)\b/i.test(String(task || ""));
+}
+export function parseLeanEdits(reply) {
+  const s = String(reply || "").replace(/<think>[\s\S]*?<\/think>/gi, "");
+  const found = new Map();
+  const parts = s.split(/^=== EDIT:\s*(.+?)\s*===[ \t]*\r?$/m);
+  for (let k = 1; k + 1 < parts.length; k += 2) {
+    const rel = parts[k].trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/^`|`$/g, "");
+    if (!rel || rel.startsWith("/") || rel.includes("..") || /^[a-z]:/i.test(rel)) continue;
+    let body = parts[k + 1].split(/^=== (?:END ===|FILE:|EDIT:)/m)[0].replace(/^\r?\n/, "");
+    body = body.replace(/^```[\w+.-]*\r?\n/, "").replace(/\r?\n```\s*$/, "").replace(/\s+$/, "");
+    if (body.trim()) found.set(rel, body + "\n");
+  }
+  return [...found].map(([rel, edit]) => ({ rel, edit }));
+}
 export function parseLeanReply(reply, targets = []) {
   const s = String(reply || "").replace(/<think>[\s\S]*?<\/think>/gi, "");
   const found = new Map();
@@ -6156,7 +6308,11 @@ export function contractSectionFor(contract, file) {
   const base = String(file || "").split(/[\\/]/).pop().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!base) return c;
   const m = new RegExp(`###[^\\n]*${base}[^\\n]*\\n([\\s\\S]*?)(?=\\n###|$)`).exec(c);
-  return m ? m[1] : c;
+  if (m) return m[1];
+  // SECTION1 (2026-12-03, live-caught task 10): the contract is often written as "path/file.py: what to do" lines, not "###" headings.
+  // The old code then fell back to the WHOLE contract, so each file was checked for names that belong to OTHER files
+  // ("cmd_tag not defined in notes/model.py"), and the run lost its time budget fixing files that were already right.
+  return fileSectionOf(c, file) || c;
 }
 
 // `wantCls` (optional): see `isolateDef`'s comment — same disambiguation, same default-null
@@ -6829,6 +6985,11 @@ export async function fileDeps(root, rel) {
   return { file: rel, imports: node.imports, importedBy: node.importedBy };
 }
 
+// AUDIT 2026-12-07 (F12): "the tests could not even run" was decided by words ANYWHERE in the output, so a PASSING test whose name holds
+// SyntaxError or ImportError (node and pytest -v print passing test names, e.g. "bad json gives SyntaxError") turned a green run into
+// "could not run" (-1 good, Infinity failures). Now the exception name counts only at the start of an error line (pytest puts "E   " before it),
+// plus the loader and collection markers as before.
+export const LOAD_FAIL_RE = /^\s*(?:E\s+)?(?:[\w.]+\.)?(?:ImportError|ModuleNotFoundError|SyntaxError)\b|cannot import name|No module named|_FailedTest|errors? during collection/im;
 export class Agent {
   constructor(root, opts = {}) {
     this.root = root; this.stopped = false;
@@ -6987,7 +7148,173 @@ export class Agent {
     } catch {}
     return { kind, holds: true, why: "" };
   }
+  // UNDEF1 (2026-12-08, replay of 152 saved final folders: 5 hits, 4 on runs that failed the hidden check, the 5th real dead code without its
+  // imports; one hit was a false Done: notes/commands.py used sys without importing it): names a changed Python file uses that nothing defines.
+  // Plain code (undefnames.py, Python's own symtable), no model. Only names that were NOT already undefined at the start count.
+  async _newUndefinedNames(files) {
+    const py = (files || []).filter((f) => /\.py$/i.test(f) && !isTestFile(f));
+    if (!py.length || process.env.ETA_UNDEF === "0") return [];
+    const script = path.join(ENGINE_DIR, "undefnames.py");
+    const scan = (cwd, list) => {
+      try {
+        const r = spawnSync("python", ["-B", script, ...list], { cwd, encoding: "utf8", timeout: 20000, windowsHide: true });
+        return String(r.stdout || "").split(/\r?\n/).map((l) => /^(.+):(\d+) (\w+)$/.exec(l.trim())).filter(Boolean).map((m) => ({ file: m[1].replace(/\\/g, "/"), line: +m[2], name: m[3] }));
+      } catch { return []; }
+    };
+    const now = scan(this.root, py); if (!now.length) return [];
+    let before = new Set(); let tmp = null;
+    try {
+      const snap = this._startSnap;
+      if (snap && !snapshotIsFull(snap)) {
+        const had = py.filter((f) => snap.has(f));
+        if (had.length) {
+          tmp = await fs.mkdtemp(path.join(os.tmpdir(), "eta-undef-"));
+          for (const f of had) { const d = path.join(tmp, f); await fs.mkdir(path.dirname(d), { recursive: true }); await fs.writeFile(d, snap.get(f), "utf8"); }
+          before = new Set(scan(tmp, had).map((h) => h.file + " " + h.name));
+        }
+      }
+    } catch {} finally { if (tmp) { try { await fs.rm(tmp, { recursive: true, force: true }); } catch {} } }
+    const seen = new Set(); const out = [];
+    for (const h of now) { const k = h.file + " " + h.name; if (before.has(k) || seen.has(k)) continue; seen.add(k); out.push(h); }
+    return out;
+  }
+  // SAME1 (2026-12-08 real run, task 06: the refactor changed calculate_shipping in 328 of 1538 cases and nothing noticed). For a task that says the
+  // results must stay the same, every public top-level function of a changed Python file is called with 300 generated arguments on a copy of the OLD
+  // project and on a copy of the NEW project (samebehaviour.py), and plain code compares the results. Replay on 31 saved task 06 folders: all 6 with
+  // changed behaviour caught, 0 false alarms on the 25 others. Calls whose old result is not repeatable (time, random) are left out.
+  // Returns [{ file, differ, total, examples: [text] }]. ETA_SAME=0 turns it off. Never touches the real project folder.
+  async _sameBehaviour(task, files, log = null) {
+    const say = (t) => { try { if (log) log("same-behaviour check: " + t); } catch {} };
+    if (process.env.ETA_SAME === "0" || !isRefactorTask(task)) return [];
+    const snap = this._startSnap; if (!snap || snapshotIsFull(snap)) { say("skipped, no start copy of the files"); return []; }
+    const py = (files || []).filter((f) => /\.py$/i.test(f) && !isTestFile(f) && snap.has(f));
+    if (!py.length) { say("skipped, no changed Python file that existed at the start"); return []; }
+    const script = path.join(ENGINE_DIR, "samebehaviour.py");
+    const out = []; let oldDir = null, newDir = null, tmp = null;
+    // 30 s per step: a function that hangs on a generated argument must not eat the run's time budget
+    const runPy = (args, cwd) => { try { const r = spawnSync("python", ["-B", script, ...args], { cwd, encoding: "utf8", timeout: 30000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }); return r.status === 0 ? String(r.stdout || "") : ""; } catch { return ""; } };
+    const parse = (s) => { try { return JSON.parse(String(s).trim().split(/\r?\n/).pop()); } catch { return null; } };
+    // the old code never changes during a run: its call plan and results are made once and kept (weak PCs: later checks need one run of the new code only)
+    if (!this._sameOld) this._sameOld = new Map();
+    try {
+      const now = await snapshotCode(this.root);
+      tmp = await fs.mkdtemp(path.join(os.tmpdir(), "eta-same-"));
+      for (const f of py) {
+        const key = f + "\u0000" + snap.get(f);
+        let old = this._sameOld.get(key);
+        if (!old) {
+          if (!oldDir) oldDir = await oldCodeCopy(this.root, snap, now);
+          const callsF0 = path.join(tmp, "plan.json");
+          if (!runPy(["plan", path.join(oldDir, f), callsF0], oldDir)) { say(`${f}: skipped, the old code could not be read`); this._sameOld.set(key, { skip: true }); continue; }
+          let calls = []; try { calls = JSON.parse(await fs.readFile(callsF0, "utf8")); } catch {}
+          if (!calls.length) { say(`${f}: skipped, no public function with simple arguments to call`); this._sameOld.set(key, { skip: true }); continue; }
+          const o1 = parse(runPy(["run", oldDir, f, callsF0], oldDir)), o2 = parse(runPy(["run", oldDir, f, callsF0], oldDir));
+          if (!o1?.results || !o2?.results || o1.results.length !== calls.length || o2.results.length !== calls.length) { say(`${f}: skipped, the old code could not be run (${o1?.import_error || "no result"})`); this._sameOld.set(key, { skip: true }); continue; }
+          old = { calls, results: o1.results, same: o1.results.map((r, i) => JSON.stringify(r) === JSON.stringify(o2.results[i])) };
+          this._sameOld.set(key, old);
+        }
+        if (old.skip) continue;
+        if (!newDir) newDir = await oldCodeCopy(this.root, snap, now, [], []); // a copy: generated calls never touch the real project
+        const callsF = path.join(tmp, "calls.json"); await fs.writeFile(callsF, JSON.stringify(old.calls), "utf8");
+        const n1 = parse(runPy(["run", newDir, f, callsF], newDir));
+        if (!n1?.results || n1.results.length !== old.calls.length) { say(`${f}: the new code could not be run (${n1?.import_error || "no result"}); the other checks report it`); continue; }
+        const show = (r) => r[0] === "ok" ? JSON.stringify(r[1]) + (r[2] ? ` and printed "${cutText(r[2], 60)}"` : "") : `raised ${r[1]}`;
+        const argText = (a) => a.map((v) => v === null ? "None" : v === true ? "True" : v === false ? "False" : JSON.stringify(v)).join(", ");
+        let total = 0; const diffs = [];
+        for (let i = 0; i < old.calls.length; i++) {
+          if (!old.same[i]) continue; // not repeatable on the old code (time, random)
+          if (old.results[i][0] === "missing" || n1.results[i][0] === "missing") continue; // only functions that exist in both (a renamed helper is not a change of results)
+          total++;
+          if (JSON.stringify(old.results[i]) !== JSON.stringify(n1.results[i])) diffs.push(`${old.calls[i][0]}(${argText(old.calls[i][1])}): before ${show(old.results[i])}, now ${show(n1.results[i])}`);
+        }
+        if (!total) { say(`${f}: skipped, no checked function exists in both the old and the new code`); continue; }
+        if (diffs.length) { out.push({ file: f, differ: diffs.length, total, examples: diffs.slice(0, 4) }); say(`${f} differs from the old code in ${diffs.length} of ${total} calls`); }
+        else say(`${f}: same results as the old code in ${total} of ${total} calls`);
+      }
+    } catch (e) { say("skipped after an error: " + cutText(String(e?.message || e), 100)); } finally { for (const d of [oldDir, newDir, tmp]) if (d) { try { await fs.rm(d, { recursive: true, force: true }); } catch {} } }
+    return out;
+  }
+  // VERDICT1: new test functions now minus at the start, over every test file (Python "def test...", JavaScript "test(" / "it(").
+  // null = the start is unknown (snapshot too big). Same count as the replay (hard.py step 6).
+  async _newTestCount() {
+    try {
+      const snap = this._startSnap; if (!snap || snapshotIsFull(snap)) return null;
+      const now = await snapshotCode(this.root); if (snapshotIsFull(now)) return null;
+      const cnt = (f, t) => /\.py$/i.test(f) ? pyTestNames(t).length : /\.(?:m|c)?[jt]sx?$/i.test(f) ? (String(t).match(/\b(?:test|it)\s*\(\s*['"`]/g) || []).length : 0;
+      let a = 0, b = 0;
+      for (const [f, t] of snap) if (isTestFile(f)) a += cnt(f, t);
+      for (const [f, t] of now) if (isTestFile(f)) b += cnt(f, t);
+      return Math.max(0, b - a);
+    } catch { return null; }
+  }
+  // VERDICT1: what a red test command means. A test that already existed at the start and fails now = a fact ("hard"). When ONLY tests the
+  // model added fail, it is the model's own guess ("own": replay, the model's red tests were wrong 8 of 23 times). Unknown = "hard" (as before).
+  async _redGateKind() {
+    try {
+      const snap = this._startSnap; const out = String(this._finalTestOut || "");
+      const fm = failedTestNames(out); if (!fm.size || !snap || snapshotIsFull(snap)) return "hard";
+      for (const [f, names] of fm) {
+        const start = snap.get(f) ?? [...snap.entries()].find(([k]) => k.endsWith("/" + f) || f.endsWith("/" + k))?.[1];
+        if (start === undefined) continue; // a new test file
+        const had = new Set(pyTestNames(start));
+        for (const n of names) if (had.has(n)) return "hard";
+      }
+      return "own";
+    } catch { return "hard"; }
+  }
+  // VERDICT1 proof for a bug fix: the given new Python test files are run on the OLD code in a scratch copy. Tests that fail there (and pass
+  // now: the caller only passes files with no red test) prove the fix. Returns a "proof" evidence item or null.
+  // CRASH1: for every command still failing, its LAST output; a Python error raised inside a non-test file this run changed is a "crash" finding.
+  // ETA_VERDICT_CRASH=0 turns it off.
+  _crashFindings(testCmd) {
+    if (process.env.ETA_VERDICT_CRASH === "0") return [];
+    const out = [];
+    try {
+      const changed = [...(this.files || [])];
+      for (const key of this.failedCmds.keys()) {
+        if (testCmd && key === cmdKey(testCmd)) continue;
+        const last = [...(this.cmdLog || [])].reverse().find((c) => c && cmdKey(c.command) === key);
+        if (!last) continue;
+        for (const c of crashesInChanged(last.tail ? last.result + "\n" + last.tail : last.result, changed, this.root)) out.push(`the program crashed in ${c.file} line ${c.line}${c.error ? `: ${c.error}` : ""} (command: ${cutText(String(last.command), 80)})`);
+      }
+    } catch {}
+    return [...new Set(out)];
+  }
+
+  async _bugfixProof(files, emit) {
+    const py = (files || []).filter((f) => /\.py$/i.test(f));
+    if (!py.length || !this._startSnap || snapshotIsFull(this._startSnap) || process.env.ETA_VERDICT_PROOF === "0") return null;
+    let tmp = null;
+    try {
+      tmp = await oldCodeCopy(this.root, this._startSnap, await snapshotCode(this.root), py);
+      const cmd = derivedTestCmd(tmp, py); if (!cmd) return null;
+      const o = String(await run(tmp, cmd));
+      if (!o || envMissing(o) || /COMMAND FAILED \(timed out/.test(o)) return null;
+      let n = 0;
+      for (const f of py) { let src = ""; try { src = await fs.readFile(abs(this.root, f), "utf8"); } catch { continue; } n += failedOnOld(o, f, pyTestNames(src)).size; }
+      emit?.({ type: "log", text: `verdict: the new tests on the OLD code (scratch copy): ${n} of them fail there` });
+      return n ? { kind: "proof", text: `${n} new test${n === 1 ? "" : "s"} fail${n === 1 ? "s" : ""} on the old code and pass${n === 1 ? "es" : ""} now, and the project's own tests pass.` } : null;
+    } catch (e) { emit?.({ type: "log", text: `verdict: the old-code test run failed (${cutText(String(e?.message || e), 120)})` }); return null; }
+    finally { if (tmp) { try { await fs.rm(tmp, { recursive: true, force: true }); } catch {} } }
+  }
   // STRONG1 #2: before a restore overwrites files, keep the current text of every non-test file it changes (.eta/drafts/<file>.<n>).
+  // AUDIT 2026-12-07: after a path failed with an error, every code file it changed gets its start text back and every file it created is removed,
+  // so the next path starts from the user's files (its baseline and regression floor are taken from them). Unknown start (snapshot full) = no change.
+  async _backToStart(emit, why) {
+    try {
+      const snap = this._startSnap; if (!snap || snapshotIsFull(snap)) return [];
+      const now = await snapshotCode(this.root); if (snapshotIsFull(now)) return [];
+      const back = []; const changed = changedSince(snap, now);
+      // the crashed path's work is kept as drafts first (a retry can start from them), then the start state comes back
+      try { if (changed.length) await this._keepDrafts(changed, emit, why); } catch {}
+      for (const f of changed) {
+        try { if (snap.has(f)) { await atomicWrite(abs(this.root, f), snap.get(f), "utf8"); back.push(f); } else if (this.createdFiles?.has(f)) { await fs.unlink(abs(this.root, f)); this.createdFiles.delete(f); this.files?.delete(f); back.push(f); } } catch {}
+      }
+      try { await clearPyCache(this.root); } catch {}
+      if (back.length) emit?.({ type: "log", text: `${why}: put back the start state of ${back.join(", ")} before the next path starts` });
+      return back;
+    } catch { return []; }
+  }
   async _keepDrafts(paths, emit, why) {
     try {
       const entries = [];
@@ -7005,14 +7332,815 @@ export class Agent {
   async _noteTestRun(cmd, out) {
     try {
       const tc = this._detectedTestCmd;
-      if (!tc || !this.watch || cmdKey(cmd) !== cmdKey(tc)) return;
+      if (this._noTaps || !tc || !this.watch || cmdKey(cmd) !== cmdKey(tc)) return; // AUDIT 2026-12-07: TOE runs the tests on mutants of the source (run 20261204-180654 task 07)
       const s = String(out || "");
       if (envMissing(s) || /COMMAND FAILED \(timed out|keeps running/.test(s)) return; // no real score
       await this.watch.capture(this.root, { good: this._goodness(s), fails: this._failCount(s) }, { startSnap: this._startSnap, isTest: isTestFile });
     } catch {}
   }
+  // LEANG (2026-12-04): the lean path for feature/bug tasks on a multi-file project (see leangeneral.mjs for the why).
+  // One draft with whole files, plain-code checks (syntax, imports of package files, the project's own tests, tests the model adds),
+  // at most LEANG_ROUNDS repair rounds fed with the real error text, the best measured state is kept. Returns false when it does not apply.
+  async _leanGeneralRun(task, emit, approve, testCmd) {
+    const snap = this._startSnap;
+    const route = leanGeneralRoute({ task, snap, planApproval: this.planApproval, resume: !!this._resumeState, optOut: this._leanOpt === false, isTestFile, isCodeFile, configRe: LEAN_CONFIG_RE, full: !!snap && snapshotIsFull(snap) });
+    if (!route.ok) { emit({ type: "log", text: `lean general path: not used (${route.why})` }); return false; }
+    let cmd = testCmd;
+    try { if (!cmd) { const py = route.tests.filter((f) => /\.py$/i.test(f)); if (py.length && py.length <= 6) cmd = derivedTestCmd(this.root, py); } } catch {}
+    const issues = (o) => { const n = this._failCount(o); return Number.isFinite(n) ? n : 1; };
+    const projLang = mainLang(route.impl, langOfPath); // AUDIT 2026-12-07: the test example the model gets follows this language
+    // AUDIT 2026-12-07: move files aside while fn runs; they always come back (a ".hidden" ending, so no test tool finds them meanwhile)
+    const withHidden = async (files, fn) => {
+      const moved = [];
+      try {
+        for (const f of files || []) {
+          const src = abs(this.root, f), dst = path.join(this.root, ".eta", "hidden-tests", String(f).replace(/[\\/:]+/g, "__") + ".hidden");
+          try { await fs.access(src); await fs.mkdir(path.dirname(dst), { recursive: true }); await fs.rename(src, dst); moved.push([src, dst]); } catch {}
+        }
+        return await fn();
+      } finally { for (const [src, dst] of moved) { try { await fs.mkdir(path.dirname(src), { recursive: true }); await fs.rename(dst, src); } catch {} } }
+    };
+    // the project's own tests at the start: their state is the floor
+    let out0 = "", s0 = { good: 0, fails: 0 }, testsRun = false;
+    if (cmd) {
+      out0 = String(await run(this.root, cmd));
+      if (!envMissing(out0) && !/COMMAND FAILED \(timed out/.test(out0) && !noTestsRan(out0)) { testsRun = true; s0 = { good: Math.max(0, this._goodness(out0)), fails: issues(out0) }; }
+      else cmd = "";
+    }
+    const budget = Number(process.env.ETA_LEANG_BUDGET_MS) > 0 ? Number(process.env.ETA_LEANG_BUDGET_MS) : LEANG_BUDGET_MS;
+    const envR = String(process.env.ETA_LEANG_ROUNDS ?? "").trim();
+    const rounds = envR !== "" && Number.isFinite(Number(envR)) ? Math.max(0, Math.min(4, Math.round(Number(envR)))) : LEANG_ROUNDS;
+    let ruleExtraMs = 0; // AUDIT 2026-12-07: the time the rule tests took is added to the budget (the outer deadline still wins)
+    const endAt = () => Math.min(this.startTime + budget + ruleExtraMs, this._deadlineAt ? this._deadlineAt - SPEED1_WRAP_MS : Infinity);
+    this.lockedFiles = new Set(route.tests); this.authoritativeTests = {}; this.editableTestFiles = new Set();
+    for (const f of route.tests) this.authoritativeTests[f] = snap.get(f);
+    this.baselineFiles = {}; for (const f of route.impl) if (snap.has(f)) this.baselineFiles[f] = snap.get(f);
+    this.baselineGood = testsRun ? s0.good : -1; this.baselineFails = testsRun ? s0.fails : Infinity;
+    this._leanPath = true;
+    const lockedTests = new Set(route.tests);
+    emit({ type: "agent", role: "lean" });
+    emit({ type: "log", text: `lean general path: ${route.why}. One draft, real checks (syntax, imports, ${testsRun ? "the project tests, " : ""}tests the model adds), at most ${rounds} repair round${rounds === 1 ? "" : "s"}, ${Math.round(budget / 1000)}s budget. Start: ${testsRun ? `${s0.good} passing, ${s0.fails} failing` : "no project tests could run"}` });
+    const steps = ["Write the change (one draft, whole files)", "Check it by running it: syntax, imports, tests", `Fix only the real problems found (at most ${rounds} round${rounds === 1 ? "" : "s"}), keep the best result`];
+    emit({ type: "plan", text: steps.map((s, i) => `${i + 1}. ${s}`).join("\n"), steps });
+    emit({ type: "narration", text: `Multi-file change: I write it in one go, run real checks, and fix only what the checks show (at most ${rounds} rounds).` });
+    const touched = new Set(); // files this run wrote (existing or new)
+    const newTests = new Set(); // new test files the model added
+    const ruleTests = new Map(); let ruleHeaderText = ""; let ruleNote = "", ruleNoTest = [], rulePlan = null; let ruleList = null, ruleSkip = "", ruleSkipN = 0; const ruleWhy = new Map(); // RULES1 coverage gate (2026-12-07): ruleList = the task's rules (set only when a rule plan exists), ruleWhy = why a rule has no test, ruleSkip = why no rule plan could be made. RULES1: tests/test_rule_N.py -> { n, text, guard }; written before the draft from the task's own rules
+    const readTouched = async () => { const m = new Map(); for (const f of touched) { try { m.set(f, await fs.readFile(abs(this.root, f), "utf8")); } catch { m.set(f, null); } } return m; };
+    const putBack = async (files) => {
+      const changed = [];
+      for (const f of new Set([...touched, ...files.keys()])) {
+        // W11 (final run 2026-12-08, task 10): the start state was put back after a worse draft and that DELETED the rule tests (they did not exist in the
+        // start snapshot). The code was right, but no rule test ran at the end, so the run said "not complete". Rule tests are locked (the model can never
+        // write them); only the rule-test code itself (W6 sanity, W8 end cleanup) may change them, never a put-back.
+        if (ruleTests.has(f)) continue;
+        const was = files.has(f) ? files.get(f) : (snap.has(f) ? snap.get(f) : null);
+        let now = null; try { now = await fs.readFile(abs(this.root, f), "utf8"); } catch {}
+        if (now === was) continue;
+        try { if (was === null) await fs.unlink(abs(this.root, f)); else { await fs.mkdir(path.dirname(abs(this.root, f)), { recursive: true }); await atomicWrite(abs(this.root, f), was, "utf8"); } changed.push(f); } catch {}
+      }
+      try { await clearPyCache(this.root); } catch {}
+      // 2026-12-06: a put-back removes files the best state does not have; they must not stay in touched/newTests (the next check saw 'file missing after write' as a hard problem, task 10 run 2)
+      for (const f of [...touched]) { try { await fs.access(abs(this.root, f)); } catch { touched.delete(f); newTests.delete(f); } }
+      return changed;
+    };
+    // the real checks. score.fails counts problems (lower is better); the project's own tests weigh 100x the tests the model added.
+    const check = async () => {
+      const problems = []; let hard = 0, soft = 0, good = 0; let testText = ""; const redRules = []; const ranNew = new Set(); const ev = []; // VERDICT1: every finding with its kind (see verdict.mjs)
+      const codeNow = [...touched].filter((f) => isCodeFile(f) && !isTestFile(f));
+      for (const f of [...touched].filter((x) => isCodeFile(x))) {
+        let g = { ok: true }; try { g = await gate(this.root, f); } catch {}
+        if (!g.ok) { hard++; problems.push(`${f}: ${cutText(String(g.msg || "syntax problem"), 240)}`); ev.push({ kind: "hard", text: `${f}: ${cutText(String(g.msg || "syntax problem"), 200)}` }); }
+      }
+      if (!hard) {
+        for (const f of codeNow.filter((x) => /\.py$/i.test(x) && x.includes("/") && !/(^|\/)__main__\.py$/.test(x))) {
+          const mod = f.replace(/\.py$/i, "").replace(/\/__init__$/, "").replace(/\//g, ".");
+          if (!/^[\w.]+$/.test(mod)) continue;
+          try { await clearPyCache(this.root); } catch {}
+          const o = String(await run(this.root, `python -B -c "import ${mod}"`));
+          if (/COMMAND FAILED/.test(o)) { hard++; problems.push(`importing ${mod} fails: ${cutText(o.split("\n").filter((l) => l.trim()).slice(-3).join(" | "), 300)}`); ev.push({ kind: "hard", text: `importing ${mod} fails` }); }
+        }
+      }
+      let origOut = "";
+      if (cmd && !hard) {
+        try { await clearPyCache(this.root); } catch {}
+        // 2026-12-04: the tests the MODEL wrote must not count as the project's own tests (they are scored separately as soft). Real runs: task 10 lost a good draft to 12 failures in its own new test file.
+        const pyIgnore = /\bpytest\b/.test(cmd);
+        const projCmd = (newTests.size && pyIgnore) ? cmd + [...newTests].filter((f) => /^[\w./-]+$/.test(f)).map((f) => ` --ignore=${f}`).join("") : cmd;
+        // AUDIT 2026-12-07 (any language): every other test command (unittest discover, node --test, npm test, go test, cargo, mvn, dotnet) picks up
+        // the model's new test files by itself, so a wrong model test weighed 100x like a project test and could throw a good draft away.
+        // They are moved aside while the project's tests run; they are scored on their own below.
+        origOut = String(await withHidden(pyIgnore ? [] : [...newTests], () => run(this.root, projCmd)));
+        if (!envMissing(origOut) && !/COMMAND FAILED \(timed out/.test(origOut)) {
+          const n = issues(origOut); good += Math.max(0, this._goodness(origOut)); hard += n;
+          if (n) ev.push({ kind: "hard", text: `the project's own tests fail (${cmd}): ${n} failing` });
+          if (n) { let fh = ""; try { fh = failuresBlock(origOut, 6); } catch {} testText += `THE PROJECT TESTS (${cmd}) FAIL:\n${fh || cutText(origOut.slice(-2500), 2500)}\n`; }
+        }
+      }
+      if (!hard && codeNow.length) {
+        try {
+          const srcs = []; for (const f of codeNow) { try { srcs.push(await fs.readFile(abs(this.root, f), "utf8")); } catch {} }
+          for (const g of specExampleGaps(task, srcs)) { soft++; problems.push(`the task shows the output line "${g.example}" but no code contains the fixed text "${g.lit}". Print exactly that format.`); ev.push({ kind: "plain", text: `the task shows the output line "${g.example}" but no code contains the fixed text "${g.lit}"` }); }
+          // 2026-12-06: the main change must really show up in the code (a false "done" came from a kept state without the new command)
+          try { const all = []; for (const f of new Set([...route.impl, ...codeNow])) { try { all.push(await fs.readFile(abs(this.root, f), "utf8")); } catch {} } for (const g of taskMustGaps(task, all)) { soft++; ev.push({ kind: "plain", text: `${g.why}, but the code does not contain "${g.lit}"` }); problems.push(`${g.why}, but the code does not contain "${g.lit}". Add it.`); } } catch {}
+        } catch {}
+      }
+      // UNDEF1: a name the changed code uses but nothing defines (a NameError waiting on that line). A plain fact, and the repair round is told to fix it.
+      // SAME1: a refactor that must keep the results is run on the old and the new code with the same inputs; every difference goes to the repair round
+      // (a repair with fewer differences scores better; under 100 so it never outweighs one failing project test).
+      if (!hard && codeNow.length) { try { for (const s of await this._sameBehaviour(task, codeNow, (t) => emit({ type: "log", text: t }))) { soft += Math.min(50, s.differ); problems.push(`The task says the results must stay exactly the same, but ${s.file} now gives different results in ${s.differ} of ${s.total} calls (plain code ran the OLD and the NEW code with the same arguments). Change the code so every call gives exactly the old result, including the errors it raises:\n${s.examples.map((e) => "  - " + e).join("\n")}`); ev.push({ kind: "plain", text: `${s.file} gives different results than the old code in ${s.differ} of ${s.total} checked calls, for example ${s.examples[0]}` }); } } catch {} }
+      if (!hard && codeNow.length) { try { for (const h of await this._newUndefinedNames(codeNow)) { soft++; problems.push(`${h.file} line ${h.line} uses the name "${h.name}", but nothing defines or imports it (a NameError when that line runs). Import or define it.`); ev.push({ kind: "plain", text: `${h.file} line ${h.line} uses "${h.name}", but nothing defines or imports it` }); } } catch {} }
+      // RULES1: a compiled program is rebuilt from the new code before any rule test runs; a build that fails is a hard problem, not a red rule
+      if (rulePlan && rulePlan.start.build && !hard && ruleTests.size) {
+        const bd = await buildRuleProgram(rulePlan.start);
+        if (!bd.ok) { hard++; ev.push({ kind: "hard", text: `the program does not build any more: ${cutText(String(bd.why), 160)}` }); problems.push(`the program does not build any more: ${bd.why}`); testText += `BUILD FAILS: ${bd.why}\n`; }
+      }
+      const nt = [...newTests].filter((f) => /\.py$/i.test(f));
+      if (nt.length && !hard) {
+        let ncmd = ""; try { ncmd = derivedTestCmd(this.root, nt); } catch {}
+        try { await clearPyCache(this.root); } catch {}
+        const o = ncmd ? String(await run(this.root, ncmd)) : "";
+        if (o && !envMissing(o) && !/COMMAND FAILED \(timed out/.test(o)) {
+          if (!noTestsRan(o)) for (const f of nt) ranNew.add(f);
+          const n = issues(o); good += Math.max(0, this._goodness(o)); soft += n;
+          if (n) { let fh = ""; try { fh = failuresBlock(o, 6); } catch {} testText += `THE NEW TESTS (${ncmd}) FAIL (a failing new test may be a wrong test or wrong code; decide from the task text):\n${fh || cutText(o.slice(-2000), 2000)}\n`; }
+          // RULES1: name every rule of the task whose test is red
+          // VERDICT1: the model's own failing tests ("own") and its failing rule tests ("rule") are separate kinds of evidence
+          if (n) { try { const fm = failedTestNames(o); const own = [...fm].filter(([f]) => !ruleTests.get(f)); const ownN = own.reduce((k, [, v]) => k + v.size, 0); if (ownN || !fm.size) ev.push({ kind: "own", text: `${ownN || n} of the tests I wrote myself fail${own.length ? ": " + cutText(own.map(([f, v]) => `${f} (${[...v].join(", ")})`).join("; "), 200) : ""}` }); } catch { ev.push({ kind: "own", text: `${n} of the tests I wrote myself fail` }); } }
+          if (n && ruleTests.size) { try { for (const [f, names2] of failedTestNames(o)) { const ri = ruleTests.get(f); if (ri) { redRules.push(`Rule ${ri.n} is not met ("${cutText(ri.text, 170)}"): ${[...names2].join(", ")} fails`); ev.push({ kind: "rule", text: `my test for rule ${ri.n} fails ("${cutText(ri.text, 120)}")` }); } } } catch {} if (redRules.length) testText = "RULES OF THE TASK THAT ARE NOT MET:\n" + redRules.map((x) => "- " + x).join("\n") + "\n" + testText; }
+        }
+      }
+      // AUDIT 2026-12-07 (any language): the model's new test files in other languages were never run, and the Done text still named them.
+      // They run with the project's own test command (the run with them minus the run without them is their share, scored like the Python
+      // new tests), or with node --test when there is no command and they are JavaScript.
+      const ntOther = [...newTests].filter((f) => !/\.py$/i.test(f) && !ruleTests.has(f));
+      if (ntOther.length && !hard) {
+        const runs = [];
+        if (cmd && !/\bpytest\b/.test(cmd) && origOut) runs.push({ files: ntOther, how: cmd, base: origOut });
+        else if (!cmd) { const js = ntOther.filter((f) => /\.(?:m|c)?js$/i.test(f)); if (js.length) runs.push({ files: js, how: "node --test " + js.map((f) => `"${f}"`).join(" "), base: null }); }
+        for (const R of runs) {
+          const o = String(await run(this.root, R.how));
+          if (!o || envMissing(o) || /COMMAND FAILED \(timed out/.test(o) || noTestsRan(o)) continue;
+          // with the project's command: the new tests ran only when MORE tests ran with them than without them
+          if (R.base !== null) { const tw = summarizeTests(o), tb = summarizeTests(R.base); if (tw && tb && !(tw.total > tb.total) && issues(o) <= issues(R.base)) continue; }
+          for (const f of R.files) ranNew.add(f);
+          const n = R.base === null ? issues(o) : Math.max(0, issues(o) - issues(R.base));
+          good += R.base === null ? Math.max(0, this._goodness(o)) : Math.max(0, this._goodness(o) - Math.max(0, this._goodness(R.base)));
+          soft += n; if (n) ev.push({ kind: "own", text: `${n} of the tests I wrote myself fail (${R.files.join(", ")})` });
+          if (n) { let fh = ""; try { fh = failuresBlock(o, 6); } catch {} testText += `THE NEW TESTS (${R.files.join(", ")}, run with ${R.how}) FAIL (a failing new test may be a wrong test or wrong code; decide from the task text):\n${fh || cutText(o.slice(-2000), 2000)}\n`; }
+        }
+      }
+      // RULES1, other languages: each rule test file runs alone with its own runner (node:test); an assertion that does not hold names the rule
+      const rtOther = rulePlan && !hard ? [...ruleTests.keys()].filter((f) => !/\.py$/i.test(f)) : [];
+      const redBefore = redRules.length;
+      for (const f of rtOther) {
+        const o = String(await run(this.root, rulePlan.runner.cmd(this.root, [f], { derivedTestCmd })));
+        if (!o || envMissing(o) || /COMMAND FAILED \(timed out/.test(o)) continue;
+        ranNew.add(f); const bad = rulePlan.runner.failedNames(o, f).get(f); const ri = ruleTests.get(f);
+        const pm = /^# pass (\d+)/m.exec(o); if (pm) good += +pm[1];
+        if (bad && bad.size && ri) {
+          soft += bad.size; redRules.push(`Rule ${ri.n} is not met ("${cutText(ri.text, 170)}"): ${[...bad].join(", ")} fails`); ev.push({ kind: "rule", text: `my test for rule ${ri.n} fails ("${cutText(ri.text, 120)}")` });
+          let fh = ""; try { fh = rulePlan.runner.failureText ? rulePlan.runner.failureText(o, 1800) : cutText(o.slice(-1800), 1800); } catch {}
+          testText += `THE RULE TEST ${f} FAILS:\n${fh}\n`;
+        }
+      }
+      if (redRules.length > redBefore && redBefore === 0) testText = "RULES OF THE TASK THAT ARE NOT MET:" + String.fromCharCode(10) + redRules.map((x) => "- " + x).join(String.fromCharCode(10)) + String.fromCharCode(10) + testText;
+      return { score: { good, fails: hard * 100 + soft }, report: { problems, tests: testText, rules: redRules, ranNew: [...ranNew], ev } };
+    };
+    // start state as the floor: nothing written yet
+    let best = { score: { good: s0.good, fails: testsRun ? s0.fails * 100 : 0 }, files: new Map(), round: -1 };
+    let lastReport = null, lastCallMs = 0, rejects = [], roundsRun = 0, retries = 2;
+    let prevSig = "", loopSeen = false;
+    const split = process.env.ETA_LEANG_SPLIT === "1"; let testsDone = false; // 2026-12-06: split is OFF by default, it did not beat one call in real runs (0 of 5 vs about 1 of 3)
+    // the separate test-writing call (split mode): one streamed call, runaway guard, only NEW test files may be written; a failure here never costs the code.
+    const writeTests = async () => {
+      testsDone = true;
+      const tl = endAt() - Date.now(); if (tl < 60000 || this.stopped) { emit({ type: "log", text: "lean general path: no time left for the test-writing call" }); return; }
+      // 2026-12-06 BLIND TESTS: the test writer sees the task, the file NAMES and the small data files, but NOT the new code (task 05: the model's test copied its own misreading of the task, all green, hidden check failed)
+      const files2 = []; const names = [...new Set([...route.impl, ...touched])].filter((f) => !isTestFile(f));
+      try { for (const [f, t] of await leanExtraFiles(this.root, new Set(names))) if (!isCodeFile(f)) files2.push([f, t]); } catch {}
+      const sent = 1500;
+      const ac = new AbortController(); let partial = "", runaway = null, nextCheck = 3000, capHit = false; const c0 = Date.now();
+      const cap = Math.max(30000, Math.min(150000, tl - 30000));
+      let capTimer; const callP = chatStream([{ role: "system", content: LEANG_SYSTEM_TESTS }, { role: "user", content: leanGeneralTestsPrompt({ task, names, files: files2, cap: LEAN_FILE_CAP, cut: (t, n, f) => cutText(t, n, f) }) }], (t) => { partial += t; if (!runaway && partial.length >= nextCheck) { nextCheck = partial.length + 1500; runaway = leanRunaway(partial, Math.min(sent, 4000)); if (runaway) ac.abort(); } }, this.model, this.numCtx, LEAN_MAX_TOKENS, { signal: ac.signal, temperature: 0.3 }).catch((e) => { if (ac.signal.aborted) return null; throw e; });
+      callP.catch(() => {});
+      try { const capP = new Promise((res) => { capTimer = setTimeout(() => { capHit = true; ac.abort(); res(null); }, cap); }); await Promise.race([callP, capP]); } catch (e) { emit({ type: "log", text: `lean general path: the test call failed (${cutText(String(e?.message || e), 120)})` }); } finally { clearTimeout(capTimer); }
+      let rep = partial; if (runaway || capHit) { const le = rep.lastIndexOf("=== END ==="); rep = le >= 0 ? rep.slice(0, le + 11) : ""; emit({ type: "log", text: `lean general path: the test call ${runaway ? "ran away (" + runaway + ")" : "hit the time limit"} after ${Math.round((Date.now() - c0) / 1000)}s; ${rep ? "kept the finished test file" : "no test file kept (the code stays)"}` }); }
+      let n = 0;
+      for (const b of parseLeanReply(rep, route.impl)) {
+        const mw = leanGeneralMayWrite(b.rel, { snap, tests: lockedTests, createdCount: this.createdFiles.size, isTestFile });
+        if (!mw.ok || !mw.isNew || !mw.isTest) { emit({ type: "log", text: `lean general path: test call: refused ${b.rel}` }); continue; }
+        let prev = null; try { prev = await fs.readFile(abs(this.root, b.rel), "utf8"); } catch {} if (prev !== null) continue;
+        const g = await gatedWrite(this.root, b.rel, b.body, { prev, emit }); if (!g.ok) continue;
+        this.createdFiles.add(b.rel); newTests.add(b.rel); touched.add(b.rel); n++;
+      }
+      emit({ type: "log", text: `lean general path: test call wrote ${n} new test file${n === 1 ? "" : "s"} (${Math.round((Date.now() - c0) / 1000)}s)` });
+    };
+    // RULES1 (2026-12-07): the task's bullet rules become tests BEFORE the draft. One small blind call per rule (the code is not shown; the program is started by a fixed helper
+    // that the engine writes), then plain code throws away tests that are broken or that already pass on the OLD code (they prove nothing for a new rule). A red rule blocks "Done" by name.
+    const writeRuleTests = async (plan, rp) => {
+      const t0 = Date.now(); const names = [...new Set(route.impl)].filter((f) => !isTestFile(f)); const entry = rp.entry; const rr = rp.runner;
+      const files2 = []; try { for (const [f, t] of await leanExtraFiles(this.root, new Set(names))) if (!isCodeFile(f)) files2.push([f, t]); } catch {}
+      // AUDIT 2026-12-07 (short real run: 6 of 15 rule calls hit a 25-75 s limit). A first note here said the busy PC did not slow the model; that was shown for the 02:03 test only.
+      // In the 04:09 test every 90 s rule call was cut and the cut draft calls wrote only about 10 characters per second, so the speed of the model that day is NOT known.
+      // Every call now logs a "model speed:" line (the server's own numbers when it sends them), so the next run can answer it.
+      const RULE_CALL_MS = Number(process.env.ETA_LEANG_RULE_CALL_MS) > 0 ? Number(process.env.ETA_LEANG_RULE_CALL_MS) : 90000, TS = Number(process.env.ETA_LEANG_TIME_SCALE) > 0 ? Number(process.env.ETA_LEANG_TIME_SCALE) : 1 /* test-only: scales the fixed time reserves of this phase */, KEEP_MS = 6 * 60000 * TS, MINC = Number(process.env.ETA_LEANG_MIN_CALL_MS) || 30000;
+      const outerEnd = this._deadlineAt ? this._deadlineAt - SPEED1_WRAP_MS : Infinity;
+      let phaseEnd = Math.min(t0 + plan.rules.length * RULE_CALL_MS, outerEnd - KEEP_MS); const header = rr.header(rp); ruleHeaderText = header;
+      // G5 (2026-12-07, run 4): at 3.5 tokens per second the rule tests took 605 s of 1200 s and the draft had no time left to be repaired. Now the phase keeps the time one draft plus one repair will need,
+      // worked out from the speed the rule calls really had (characters per second); a call is not started when it cannot finish; two calls in a row with no answer end the phase.
+      let implChars = 0; try { for (const f of names) { try { implChars += (await fs.readFile(abs(this.root, f), "utf8")).length; } catch {} } } catch {}
+      // W2 timing (run 5 task 03: the reserve guessed the draft at about 250 s, it took 408 s, about 200 s of it READING its prompt). The reserve now counts the
+      // reading too (prompt characters per second, measured on a fresh rule call) and one repair that continues the draft conversation (it reads little).
+      let cps = 0, zeroRun = 0, readCps = 0; const draftPromptChars = String(task || "").length + implChars + 2500 + 700 * plan.rules.length;
+      const estWriteMs = () => cps > 0 ? Math.round(Math.min(40000, Math.max(1200, implChars * 1.25 + 800)) / cps * 1000) : 0;
+      const estReadMs = () => readCps > 0 ? Math.round(draftPromptChars / readCps * 1000) : 0;
+      const estDraftMs = () => cps > 0 ? estWriteMs() + estReadMs() : 0;
+      let ruleConv = null, chainSaid = false, chainOff = false, freshReadMs = 0; const chainFloorMs = Number(process.env.ETA_LEANG_CHAIN_FLOOR_MS) > 0 ? Number(process.env.ETA_LEANG_CHAIN_FLOOR_MS) : 15000 * TS; const started = (process.env.ETA_LEANG_START === "1" || (process.env.ETA_LEANG_START !== "0" && oneConversationEngine())) && /\.py$/i.test(rr.rel(1)) ? RULE_START_PY : "";
+      // W12 (rule test audit 2026-12-08: 27 of 82 rule tests were wrong; about 8 invented the wording of a message the old program already prints).
+      // The rule writer now sees REAL runs of the OLD program, made in a scratch copy of the project (never the user's folder; environment variables the task names are removed,
+      // so the user's data file is never touched). Only for languages without a build step.
+      let oldRuns = "";
+      if (process.env.ETA_LEANG_OLDRUNS !== "0" && !rp.start.build) {
+        let tmpd = null;
+        try {
+          tmpd = await fs.mkdtemp(path.join(os.tmpdir(), "eta-oldruns-"));
+          for (const f of new Set([...names, ...files2.map(([f]) => f)])) { try { const dst = path.join(tmpd, f); await fs.mkdir(path.dirname(dst), { recursive: true }); await fs.copyFile(abs(this.root, f), dst); } catch {} }
+          const env = { ...process.env, NODE_NO_WARNINGS: "1", PYTHONDONTWRITEBYTECODE: "1" };
+          for (const k of Object.keys(env)) if (k.length >= 3 && /^[A-Z][A-Z0-9_]+$/.test(k) && new RegExp(`\\b${k}\\b`).test(task)) delete env[k];
+          const base = rp.start.python ? ["python", "-B", rp.start.entry] : [...fillRoot(rp.start.argv, tmpd), ...(rp.start.entry ? [rp.start.entry] : [])];
+          const runs = []; const tEnd = Date.now() + 40000;
+          for (const a of oldRunArgs(task, entry)) {
+            if (Date.now() > tEnd || this.stopped) break;
+            const r = spawnSync(base[0], [...base.slice(1), ...a], { cwd: tmpd, input: "", encoding: "utf8", timeout: 10000, windowsHide: true, env });
+            runs.push({ args: a, stdout: r.stdout, stderr: r.stderr, code: r.error && r.error.code === "ETIMEDOUT" ? null : r.status });
+          }
+          oldRuns = oldRunsText(runs, rp.start.display);
+          if (oldRuns) emit({ type: "log", text: `lean general path: the rule writer sees ${runs.length} real run(s) of the old program (made in a scratch copy, ${oldRuns.length} characters)` });
+        } catch (e) { emit({ type: "log", text: `lean general path: the old program could not be run for the rule writer (${cutText(String(e?.message || e), 120)})` }); }
+        finally { if (tmpd) { try { await fs.rm(tmpd, { recursive: true, force: true }); } catch {} } }
+      }
+      emit({ type: "log", text: `lean general path: ${plan.rules.length} rules found in the task; writing one blind test call per rule (the program is started with: ${rp.start.display}; the tests run with ${rr.label})` });
+      for (const rule of plan.rules) {
+        if (cps > 0) phaseEnd = Math.min(t0 + plan.rules.length * RULE_CALL_MS, outerEnd - Math.max(120000 * TS, estReadMs() + 2 * estWriteMs() + 90000 * TS));
+        const tl = phaseEnd - Date.now(); const needOne = cps > 0 ? Math.round(900 / cps * 1000) + 30000 * TS : 0;
+        if (tl < Math.max(MINC, needOne) || this.stopped || zeroRun >= 2) { ruleNoTest.push(...plan.rules.filter((x) => x.n >= rule.n).map((x) => x.n)); for (const x of plan.rules) if (x.n >= rule.n) ruleWhy.set(x.n, "time"); emit({ type: "log", text: zeroRun >= 2 ? `lean general path: the model gave no answer in two calls in a row; the tests of rule ${rule.n} and the rules after it are skipped to keep the time for the code` : `lean general path: no time left for the tests of rule ${rule.n} and the rules after it${cps > 0 ? " (the time that is left is kept for the code and one repair)" : ""}` }); break; }
+        const perCall = Math.max(MINC, Math.min(RULE_CALL_MS, tl));
+        const ac = new AbortController(); let partial = "", runaway = null, nextCheck = 2500, capHit = false, capTimer, capH = null, got = null, firstAt = 0, lastAt = 0, ruleMsgs = [], ruleFresh = true; const c0 = Date.now();
+        try {
+          const fresh = !ruleConv || chainOff || process.env.ETA_LEANG_RULECHAIN === "0";
+          ruleMsgs = fresh ? [{ role: "system", content: rr.system }, { role: "user", content: leanRulePrompt({ task, rule, names, files: files2, entry, startText: rp.start.display, cap: LEAN_FILE_CAP, cut: (t, n, f) => cutText(t, n, f), oldRuns }) }] : [...ruleConv, { role: "user", content: leanRuleNextPrompt(rule) }];
+          ruleFresh = fresh; if (!fresh && !chainSaid) { chainSaid = true; emit({ type: "log", text: `lean general path: rule ${rule.n} and the rules after it continue the conversation of the rule before (the task is not read again)` }); }
+          const callP = chatStream(started ? [...ruleMsgs, { role: "assistant", content: started }] : ruleMsgs, (t) => { if (!firstAt) firstAt = Date.now(); lastAt = Date.now(); partial += t; if (!runaway && partial.length >= nextCheck) { nextCheck = partial.length + 1500; runaway = leanRunaway(partial, 1500); if (runaway) ac.abort(); } }, this.model, this.numCtx, 2000, { signal: ac.signal, temperature: 0.3, onReasoning: () => { if (!firstAt) firstAt = Date.now(); lastAt = Date.now(); } }).catch((e) => { if (ac.signal.aborted) return null; throw e; });
+          callP.catch(() => {});
+          const ruleHard = Math.max(perCall, Math.min(Number(process.env.ETA_LEANG_RULE_HARD_MS) || 180000, phaseEnd - Date.now() + 60000)); const capP = new Promise((res) => { capH = progressCap({ capMs: perCall, hardMs: ruleHard, firstMs: ruleHard, lastAt: () => lastAt, onExtend: (ms) => emit({ type: "log", text: lastAt ? `lean general path: rule ${rule.n}: the model is still writing steadily after ${Math.round(ms / 1000)}s, so the call goes on (hard limit ${Math.round(ruleHard / 1000)}s)` : `lean general path: rule ${rule.n}: the model has not written anything yet after ${Math.round(ms / 1000)}s (it may still be reading the task), so the call goes on (hard limit ${Math.round(ruleHard / 1000)}s)` }), onCut: () => { capHit = true; ac.abort(); res(null); } }); });
+          got = await Promise.race([callP, capP]);
+        } catch (e) { emit({ type: "log", text: `lean general path: the test call for rule ${rule.n} failed (${cutText(String(e?.message || e), 120)})` }); } finally { clearTimeout(capTimer); if (capH) capH.clear(); }
+        { const sp = speedNote({ chars: partial.length, ms: Date.now() - (firstAt || c0), server: serverSpeed(got && got.timings), cut: capHit || runaway ? "cut" : "" }); if (sp) emit({ type: "log", text: `lean general path: rule ${rule.n}: ${sp}` }); }
+        { const dtS = (Date.now() - (firstAt || c0)) / 1000; if (partial.length >= 200 && dtS > 1) cps = partial.length / dtS; zeroRun = partial.length === 0 ? zeroRun + 1 : 0; }
+        if (ruleFresh && firstAt) { const rs = (firstAt - c0) / 1000; if (rs > 1) readCps = ruleMsgs.reduce((n, m) => n + String(m.content || "").length, 0) / rs; }
+        // W5 guard: a continued conversation grows with every rule. If the server did NOT reuse it (it read everything again: slow to start), chaining
+        // would make each next rule slower than a fresh call, so the next rules start fresh again.
+        if (ruleFresh && firstAt) freshReadMs = Math.max(1, firstAt - c0);
+        else if (!ruleFresh && firstAt && freshReadMs > 0 && firstAt - c0 > Math.max(chainFloorMs, freshReadMs * 0.5)) { chainOff = true; emit({ type: "log", text: `lean general path: rule ${rule.n}: the continued conversation took ${Math.round((firstAt - c0) / 1000)}s before the first word (a fresh call took ${Math.round(freshReadMs / 1000)}s), so the server did not reuse it; the next rules start fresh` }); }
+        const full = joinStarted(started, partial);
+        { const tok = (ruleMsgs.reduce((n, m) => n + String(m.content || "").length, 0) + full.length) / 3; ruleConv = got && !capHit && !runaway && full && (got.finish || "stop") !== "length" && tok < (this.numCtx || 16384) * 0.6 ? [...ruleMsgs, { role: "assistant", content: full }] : null; }
+        let rep = full, salvaged = false;
+        if (runaway || capHit || !/=== END ===/.test(full)) { const le = rep.lastIndexOf("=== END ==="); if (le >= 0) rep = rep.slice(0, le + 11); else { const sv = rr.salvage ? rr.salvage(full) : ""; rep = sv ? `=== FILE: ${rr.rel(rule.n)} ===${String.fromCharCode(10)}${sv}${String.fromCharCode(10)}=== END ===` : ""; salvaged = !!sv; } }
+        let body = null; for (const b of parseLeanReply(rep, [])) { body = b.body; break; }
+        if (body && rr.repair) { const fx = rr.repair(body); body = fx.body; if (fx.notes.length) emit({ type: "log", text: `lean general path: rule ${rule.n}: test text fixed by plain code: ${fx.notes.join("; ")}` }); }
+        if (!body || !rr.testNames(body).length) { ruleNoTest.push(rule.n); ruleWhy.set(rule.n, runaway ? "ran" : capHit ? "cut" : "none"); emit({ type: "log", text: `lean general path: rule ${rule.n}: no usable test came back${runaway ? " (ran away)" : capHit ? " (time limit)" : ""}` }); continue; }
+        if (rr.reject(body)) { ruleNoTest.push(rule.n); ruleWhy.set(rule.n, "reject"); emit({ type: "log", text: `lean general path: rule ${rule.n}: the test still starts the program by itself or re-declares the header after the plain-code repair, not used` }); continue; }
+        const rel = rr.rel(rule.n); let prev = null; try { prev = await fs.readFile(abs(this.root, rel), "utf8"); } catch {} if (prev !== null) { ruleNoTest.push(rule.n); ruleWhy.set(rule.n, "exists"); continue; }
+        const g = await gatedWrite(this.root, rel, header + body.replace(/^\s+/, ""), { prev, emit }); if (!g.ok) { ruleNoTest.push(rule.n); ruleWhy.set(rule.n, "refused"); emit({ type: "log", text: `lean general path: rule ${rule.n}: the test file was refused (${cutText(String(g.why || g.msg || ""), 160)})` }); continue; }
+        this.createdFiles.add(rel); newTests.add(rel); touched.add(rel); lockedTests.add(rel); ruleTests.set(rel, { n: rule.n, text: rule.text, guard: rule.guard });
+        emit({ type: "log", text: `lean general path: rule ${rule.n}: test file written (${Math.round((Date.now() - c0) / 1000)}s${salvaged ? ", the complete tests of a reply cut by the time limit" : ""})` });
+      }
+      // plain-code sanity on the OLD code (nothing is changed yet): a test of a new rule must fail there; a broken test (NameError, ImportError ...) is thrown away
+      for (const [rel, info] of [...ruleTests]) {
+        const cmdr = rr.cmd(this.root, [rel], { derivedTestCmd }); if (!cmdr) continue;
+        try { await clearPyCache(this.root); } catch {}
+        const callsDir = abs(this.root, ".eta"), callsOn = path.join(callsDir, "rulecalls.on"), callsLog = path.join(callsDir, "rulecalls.log");
+        try { await fs.mkdir(callsDir, { recursive: true }); await fs.writeFile(callsOn, "1"); await fs.writeFile(callsLog, ""); } catch {}
+        let o = ""; try { o = String(await run(this.root, cmdr)); } finally { try { await fs.unlink(callsOn); } catch {} }
+        let calls = ""; try { calls = await fs.readFile(callsLog, "utf8"); } catch {} try { await fs.unlink(callsLog); } catch {}
+        if (!o || envMissing(o) || /COMMAND FAILED \(timed out/.test(o)) { emit({ type: "log", text: `lean general path: rule ${info.n}: the old-code run gave no usable answer, tests kept` }); continue; }
+        let src = ""; try { src = await fs.readFile(abs(this.root, rel), "utf8"); } catch { continue; }
+        // W9 (final run 2026-12-08, task 03 false Done): a test that only guessed the capital letters or punctuation of a message the old code already prints is corrected to the old text
+        let w9Fixed = new Set();
+        if (/\.py$/i.test(rel) && process.env.ETA_LEANG_NEARMISS !== "0") { const nf = fixNearMissLiterals({ src, out: o, task }); if (nf.fixed.size) { w9Fixed = nf.fixed; src = nf.src; await atomicWrite(abs(this.root, rel), src, "utf8"); emit({ type: "log", text: `lean general path: rule ${info.n}: ${nf.fixed.size} test(s) guessed the wording of a message the program already prints; changed to the old text (${cutText(nf.notes.join("; "), 300)})` }); } }
+        // W6 (real run 17:22, task 10: a library task; its rule test imported the project code and was thrown away as "never starts the program").
+        // A Python test file that imports the project's own code tests it too, so the "never starts" signal is not used for it.
+        const projMods = [...new Set(names.filter((f) => /\.py$/i.test(f)).map((f) => f.replace(/\.py$/i, "").split("/")[0]).filter((m) => /^[A-Za-z_]\w*$/.test(m) && m !== "__init__"))];
+        const importsProj = /\.py$/i.test(rel) && projMods.length > 0 && new RegExp(`^\\s*(?:from|import)\\s+(?:${projMods.join("|")})\\b`, "m").test(src.slice(header.length));
+        const d = ruleTestsToDrop({ src, out: o, failed: rr.failedNames(o, rel).get(rel) || new Set(), guard: info.guard, runner: rr, called: importsProj ? null : ruleCallsFrom(calls) });
+        // VERDICT1 proof: the tests of this rule that FAIL on the old code and are kept (at the end, a kept test that passes is a test that "fails on the old code and passes now")
+        // a test W9 just changed to the old program's wording was measured BEFORE the change, so its old-code failure proves nothing: it does not count
+        try { info.oldFail = new Set([...(rr.failedNames(o, rel).get(rel) || [])].filter((n) => !d.drop.has(n) && !w9Fixed.has(n))); } catch { info.oldFail = new Set(); }
+        if (!d.drop.size) continue;
+        const r2 = rr.dropTests(src, d.drop); const leftN = rr.testNames(r2.src).length;
+        const why = [...new Set(d.why.values())].join(", ");
+        if (d.whole || !leftN || d.drop.size) { try { const kd = abs(this.root, path.join(".eta", "rule-dropped")); await fs.mkdir(kd, { recursive: true }); await fs.writeFile(path.join(kd, path.basename(rel) + ".txt"), `# W6: rule ${info.n} tests thrown away: ${[...d.drop].map((n) => n + " = " + (d.why.get(n) || "")).join("; ")}\n# calls noted: ${cutText(calls, 600)}\n${src}\n# ---- old-code run ----\n${cutText(o, 3000)}`); } catch {} }
+        if (d.whole || !leftN) { try { await fs.unlink(abs(this.root, rel)); } catch {} ruleTests.delete(rel); newTests.delete(rel); touched.delete(rel); this.createdFiles.delete(rel); ruleNoTest.push(info.n); ruleWhy.set(info.n, ruleWhyFrom(d.why.values())); emit({ type: "log", text: `lean general path: rule ${info.n}: no test left (${why}) - the rule has no test` }); }
+        else { await atomicWrite(abs(this.root, rel), r2.src, "utf8"); emit({ type: "log", text: `lean general path: rule ${info.n}: dropped ${d.drop.size} test(s) (${why}), ${leftN} kept` }); }
+      }
+      try { await clearPyCache(this.root); } catch {}
+      if (ruleTests.size) ruleNote = `TESTS FOR THE RULES OF THE TASK: ${[...ruleTests.keys()].join(", ")} were written from the task rules BEFORE the code, by someone who has not seen the code. They are the checks of the task. Make the code pass them. You cannot change them; if one looks wrong, follow the task text.`;
+      ruleExtraMs = Date.now() - t0;
+      emit({ type: "log", text: `lean general path: rule tests ready: ${ruleTests.size} of ${plan.rules.length} rules have a test (${Math.round((Date.now() - t0) / 1000)}s, added to the time budget)` });
+    };
+    // RULES1, build step: compiled languages (C, C++, Java with Maven/Gradle/javac, anything with a build command) are built before the probe and again before every check
+    const buildRuleProgram = async (start) => {
+      if (start.build) {
+        try { await fs.mkdir(abs(this.root, BUILD_DIR), { recursive: true }); } catch {}
+        for (const c of start.build.cmds) {
+          const r = spawnSync(c, { cwd: this.root, shell: true, input: "", encoding: "utf8", timeout: start.build.timeoutMs || 300000, windowsHide: true, env: { ...process.env, NODE_NO_WARNINGS: "1" } });
+          if (r.error || r.status !== 0) {
+            const t = (String(r.stderr || "") + String(r.stdout || "")).trim().split(/\r?\n/).slice(-12).join(" | ");
+            return { ok: false, why: `the build command "${cutText(c, 100)}" failed${r.error && r.error.code === "ETIMEDOUT" ? " (timed out)" : ""}: ${cutText(t || String(r.error && r.error.message || "no output"), 600)}` };
+          }
+        }
+      }
+      if (start.exe) {
+        const found = resolveExe(start.exe, (f) => { try { return existsSync(abs(this.root, f)); } catch { return false; } });
+        if (!found) return { ok: false, why: `${start.build ? "the build worked but" : "no build step and"} no program was found (looked for ${start.exe.join(", ")})` };
+        start.argv = ["{ROOT}/" + found, ...start.argv.slice(1)];
+      }
+      return { ok: true };
+    };
+    // RULES1: which language is the project, how is the program started, who runs the rule tests (leanlangs.mjs). Any reason to skip is logged.
+    const rulePlanFor = async () => {
+      const names = [...new Set(route.impl)].filter((f) => !isTestFile(f)).map((f) => String(f).replace(/\\/g, "/"));
+      const manifests = {};
+      for (const mf of ["package.json", "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts", "Makefile", "makefile", "GNUmakefile", "CMakeLists.txt", "Package.swift", "build.zig", "stack.yaml", "deno.json", "deno.jsonc", ".eta/run.json"]) { try { manifests[mf] = await fs.readFile(abs(this.root, mf), "utf8"); } catch {} }
+      for (const mf of ["gradlew", "gradlew.bat", "mvnw"]) { try { if (existsSync(abs(this.root, mf))) manifests[mf] = ""; } catch {} }
+      try { for (const e of await fs.readdir(this.root, { withFileTypes: true })) if (e.isFile() && /\.cabal$/i.test(e.name)) manifests[e.name] = ""; } catch {}
+      const readSrc = (f) => { try { return readFileSync(abs(this.root, f), "utf8"); } catch { return ""; } };
+      try { for (const d of [".", ...(await fs.readdir(this.root, { withFileTypes: true })).filter((e) => e.isDirectory() && !/^(node_modules|\.git|bin|obj|target|dist|build)$/.test(e.name)).map((e) => e.name).filter((_, i) => i < 30)]) { for (const e of await fs.readdir(abs(this.root, d), { withFileTypes: true })) if (e.isFile() && /\.csproj$/i.test(e.name)) manifests[(d === "." ? "" : d + "/") + e.name] = ""; } } catch {}
+      const have = (b) => (b === "pytest" ? (pytestInstalled() ? "yes" : null) : toolVersion(b));
+      const rp = detectRulePlan({ task, names, manifests, have, read: readSrc });
+      if (!rp.ok) { ruleSkip = String(rp.why || "the program could not be set up"); emit({ type: "log", text: `lean general path: no rule tests - ${rp.why}` }); return null; }
+      // compiled languages: build once now (the old code), find the program, then probe it
+      const bs = await buildRuleProgram(rp.start);
+      if (!bs.ok) { ruleSkip = String(bs.why || "the build failed"); emit({ type: "log", text: `lean general path: no rule tests - ${bs.why}` }); return null; }
+      const argv = rp.start.python ? ["python", "-B", rp.start.entry] : [...fillRoot(rp.start.argv, this.root), ...(rp.start.entry ? [rp.start.entry] : [])];
+      const pr = spawnSync(argv[0], argv.slice(1), { cwd: this.root, input: "", encoding: "utf8", timeout: Math.min(rp.start.timeoutMs || 30000, 90000), windowsHide: true, env: { ...process.env, NODE_NO_WARNINGS: "1" } });
+      const cls = classifyProbe({ status: pr.status, stdout: pr.stdout, stderr: pr.stderr, error: pr.error, timedOut: !!(pr.error && pr.error.code === "ETIMEDOUT") });
+      if (!cls.ok) { ruleSkip = String(cls.why || "the program did not answer"); emit({ type: "log", text: `lean general path: no rule tests - ${cls.why}` }); return null; }
+      emit({ type: "log", text: `lean general path: language ${rp.label}, program: ${rp.start.display}, rule tests run with ${rp.runner.label}` });
+      return rp;
+    };
+    if (process.env.ETA_LEANG_RULES !== "0" && !this.stopped) {
+      try { const plan = splitTaskRules(task); if (plan.rules.length >= 2) { const rp = await rulePlanFor(); if (rp) { rulePlan = rp; ruleList = plan.rules; await writeRuleTests(plan, rp); } else if (ruleSkip) ruleSkipN = plan.rules.length; } else emit({ type: "log", text: "lean general path: the task has no list of rules, so no rule tests" }); }
+      catch (e) { emit({ type: "log", text: `lean general path: the rule tests failed (${cutText(String(e?.message || e), 140)}); going on without them` }); }
+    }
+    let conv = null, lastWriteMs = 0; const pyEdit = process.env.ETA_LEANG_EDIT !== "0" && route.impl.length > 0 && route.impl.every((f) => /\.py$/i.test(f)) && (process.env.ETA_LEANG_EDIT === "1" || !taskRemovesCode(task));
+    if (!pyEdit && process.env.ETA_LEANG_EDIT !== "0" && route.impl.length > 0 && route.impl.every((f) => /\.py$/i.test(f))) emit({ type: "log", text: "lean general path: the task removes, renames or moves code, so the model must send whole files (an EDIT block cannot remove code)" });
+    for (let r = 0; r <= rounds; r++) {
+      if (this.stopped) break;
+      const left = endAt() - Date.now();
+      // W3: a repair that continues the conversation reads only the new checks, so it needs about the WRITING time of the last call, not the whole call again
+      const canCont = r > 0 && !!conv && process.env.ETA_LEANG_CONT !== "0";
+      const need = r === 0 ? 1000 : canCont ? Math.max(20000, lastWriteMs * 1.1 + 30000) + 20000 : Math.max(20000, lastCallMs * 1.2) + 20000;
+      if (left < need) { emit({ type: "log", text: `lean general path: stopping before ${r === 0 ? "the draft" : `repair round ${r}`} (${Math.max(0, Math.round(left / 1000))}s left, about ${Math.round(need / 1000)}s needed)` }); break; }
+      roundsRun++;
+      const files = [];
+      for (const f of route.impl) { try { files.push([f, await fs.readFile(abs(this.root, f), "utf8")]); } catch {} }
+      // W1: a rule test file is shown without the engine's header and without the model's unused copy of the start helper (the file on disk is unchanged)
+      for (const f of [...touched, ...route.tests]) { if (files.some(([x]) => x === f)) continue; try { const t = await fs.readFile(abs(this.root, f), "utf8"); files.push([f, ruleTests.has(f) && process.env.ETA_LEANG_SLIM !== "0" ? slimRuleTestForPrompt(t, ruleHeaderText, f) : t]); } catch {} }
+      for (const [f, t] of await leanExtraFiles(this.root, new Set(files.map(([x]) => x)))) files.push([f, t]);
+      const user = canCont ? leanGeneralRepairMsg({ report: lastReport, edit: pyEdit }) : leanGeneralPrompt({ task, files, report: r === 0 ? null : lastReport, rejects, note: ruleNote, cap: LEAN_FILE_CAP, cut: (t, n, f) => cutText(t, n, f), edit: pyEdit });
+      const msgsNow = canCont ? [...conv, { role: "user", content: user }] : [{ role: "system", content: split ? (pyEdit ? LEANG_SYSTEM_CODE : LEANG_SYSTEM_CODE.replace(LEANG_EDIT_TEXT, "")) : (pyEdit ? leangSystemFor(projLang) : leangSystemFor(projLang).replace(LEANG_EDIT_TEXT, "")) }, { role: "user", content: user }];
+      if (canCont) emit({ type: "log", text: `lean general path: repair round ${r} continues the conversation of the round before (the task and the files are not read again)` });
+      conv = null;
+      emit({ type: "narration", text: r === 0 ? "Writing the change." : `Repair round ${r}: fixing what the checks found.` });
+      const c0 = Date.now(); let reply = "", finish = "", callFailed = false, capTimer, capH = null, thinkN = 0, rawReply = "", wasCut = false;
+      const callCap = Math.max(Number(process.env.ETA_LEANG_MIN_CALL_MS) || 30000, Math.min(r === 0 ? Math.min(LEAN_CALL_CAP_MS, Number(process.env.ETA_LEANG_DRAFT_CAP_MS) || 240000) : Math.max(60000, endAt() - Date.now()), this._deadlineAt ? this._deadlineAt - SPEED1_WRAP_MS - Date.now() : Infinity));
+      try {
+        // 2026-12-05 (task 10: two calls of 420s each gave NOTHING and the whole run ended with no change): stream the answer, so a call that runs out of time
+        // still keeps every file block that was finished, and the log says how much was written and how much was thinking.
+        const ac = new AbortController(); let partial = "", thinkChars = 0, firstAt = 0, lastAt = 0, cutByCap = false, runaway = null, nextCheck = 4000; const sentChars = files.reduce((n, [, t]) => n + String(t).length, 0);
+        const callP = chatStream(msgsNow, (t) => { if (!firstAt) firstAt = Date.now(); lastAt = Date.now(); partial += t; if (!runaway && partial.length >= nextCheck) { nextCheck = partial.length + 1500; runaway = leanRunaway(partial, sentChars); if (runaway) { cutByCap = true; ac.abort(); } } }, this.model, this.numCtx, LEAN_MAX_TOKENS, { signal: ac.signal, temperature: (r === 0 ? 0.2 : 0.3) + (loopSeen ? 0.25 : 0), extra: process.env.ETA_LEANG_DRY !== "1" ? null : { dry_multiplier: 0.8, dry_base: 1.75, dry_allowed_length: 10 }, onReasoning: (t) => { if (!firstAt) firstAt = Date.now(); lastAt = Date.now(); thinkChars += t.length; } }).catch((e) => { if (ac.signal.aborted) return null; throw e; });
+        callP.catch(() => {});
+        // G3 (2026-12-07, run 3 task 03: the first draft was cut at a fixed 240s after 2780 characters of steady writing and all of it was lost): the cap only cuts a call that has gone quiet; while text still arrives it may go on up to a hard limit
+        const hardCap = Math.max(callCap, Math.min(Number(process.env.ETA_LEANG_DRAFT_HARD_MS) || 600000, this._deadlineAt ? this._deadlineAt - SPEED1_WRAP_MS - Date.now() : Infinity));
+        const capP = new Promise((res) => { capH = progressCap({ capMs: callCap, hardMs: hardCap, firstMs: hardCap, lastAt: () => lastAt, onExtend: (ms) => emit({ type: "log", text: lastAt ? `lean general path: the model is still writing steadily after ${Math.round(ms / 1000)}s (${partial.length} characters so far), so the call goes on (hard limit ${Math.round(hardCap / 1000)}s)` : `lean general path: the model has not written anything yet after ${Math.round(ms / 1000)}s (it may still be reading the task), so the call goes on (hard limit ${Math.round(hardCap / 1000)}s)` }), onCut: () => { cutByCap = true; ac.abort(); res(null); } }); });
+        const got = await Promise.race([callP, capP]);
+        reply = partial; rawReply = partial; wasCut = cutByCap; lastWriteMs = Date.now() - (firstAt || c0); thinkN = thinkChars; finish = (got && got.finish) || "";
+        { const sp = speedNote({ chars: partial.length + thinkChars, ms: Date.now() - (firstAt || c0), server: serverSpeed(got && got.timings), cut: cutByCap ? "cut" : "" }); if (sp) emit({ type: "log", text: `lean general path: ${sp}` }); }
+        if (cutByCap) {
+          const lastEnd = reply.lastIndexOf("=== END ===");
+          reply = lastEnd >= 0 ? reply.slice(0, lastEnd + 11) : "";
+          if (runaway) loopSeen = true;
+          emit({ type: "log", text: runaway ? `lean general path: the model ran away while writing (${runaway}) - stopped after ${Math.round((Date.now() - c0) / 1000)}s; ${reply ? "kept the finished file blocks" : "no finished file block"}` : `lean general path: no finished answer within ${Math.round((Date.now() - c0) / 1000)}s: ${partial.length} characters written, ${thinkChars} characters of thinking; ${reply ? "kept the finished file blocks" : "no finished file block"}` });
+          if (!reply) callFailed = true;
+        } else if (!partial.trim() || finish === "length") emit({ type: "log", text: `lean general path: the call ended (${finish || "no finish reason"}): ${partial.length} characters written, ${thinkChars} characters of thinking` });
+      } catch (e) { callFailed = true; emit({ type: "log", text: `lean general path: the model call failed (${cutText(String(e?.message || e), 160)})` }); }
+      finally { clearTimeout(capTimer); if (capH) capH.clear(); }
+      lastCallMs = Date.now() - c0;
+      if (this.stopped) break;
+      rejects = []; const wrote = [];
+      const blocksFound = parseLeanReply(reply, route.impl), sameRels = [];
+      // W4: EDIT blocks (Python files): plain code puts the changed pieces in place; the result goes through the same write gate as a whole file
+      for (const e of parseLeanEdits(reply)) {
+        if (blocksFound.some((x) => x.rel === e.rel)) continue;
+        if (!/\.py$/i.test(e.rel)) { rejects.push({ rel: e.rel, why: "EDIT blocks work only for Python files; send the COMPLETE file with === FILE ===" }); continue; }
+        if (!pyEdit) { rejects.push({ rel: e.rel, why: "this task removes, renames or moves code, and an EDIT block cannot remove anything; send the COMPLETE file with === FILE ===" }); continue; }
+        let old = null; try { old = await fs.readFile(abs(this.root, e.rel), "utf8"); } catch {}
+        if (old === null) { rejects.push({ rel: e.rel, why: "this file does not exist yet; a NEW file is sent whole with === FILE ===" }); continue; }
+        const sp = spliceTopLevelPy(old, e.edit);
+        if (sp.error) { rejects.push({ rel: e.rel, why: `the EDIT block could not be put in place: ${sp.error}. Send the COMPLETE file with === FILE ===` }); emit({ type: "log", text: `lean general path: ${e.rel}: the EDIT block could not be put in place (${cutText(sp.error, 160)})` }); continue; }
+        blocksFound.push({ rel: e.rel, body: sp.text, edit: true });
+        emit({ type: "log", text: `lean general path: ${e.rel}: EDIT put in place by plain code (${sp.replaced.length} replaced, ${sp.added.length} added; ${e.edit.length} characters written instead of about ${sp.text.length})` });
+      }
+      for (const b of blocksFound) {
+        const rel = b.rel;
+        const mw = leanGeneralMayWrite(rel, { snap, tests: lockedTests, createdCount: this.createdFiles.size, isTestFile });
+        if (!mw.ok) { rejects.push({ rel, why: mw.why }); emit({ type: "log", text: `lean general path: refused ${rel} (${mw.why})` }); continue; }
+        let prev = null; try { prev = await fs.readFile(abs(this.root, rel), "utf8"); } catch {}
+        if (prev !== null && !snap.has(rel) && !this.createdFiles.has(rel)) { rejects.push({ rel, why: "an existing file that is not code is never rewritten here" }); emit({ type: "log", text: `lean general path: refused ${rel} (an existing file that is not code is never rewritten here)` }); continue; }
+        if (prev === b.body) { sameRels.push(rel); if (r > 0) rejects.push({ rel, why: "the reply was the same text as the file now; the problems stay, so the code must really change", same: true }); continue; }
+        if (!this.autoApprove && typeof approve === "function") {
+          let yes = false; try { yes = await approve(`${prev === null ? "Create" : "Rewrite"} ${rel}`, cutText(b.body, 1200)); } catch {}
+          if (!yes) { emit({ type: "log", text: `lean general path: the user did not allow writing ${rel}` }); continue; }
+        }
+        const g = await gatedWrite(this.root, rel, b.body, { prev, emit });
+        if (!g.ok) { rejects.push({ rel, why: g.why }); continue; }
+        if (prev === null) { this.createdFiles.add(rel); if (mw.isTest) newTests.add(rel); }
+        touched.add(rel);
+        if (!this._firstWriteAt) this._firstWriteAt = Date.now();
+        wrote.push(rel);
+      }
+      if (!wrote.length && callFailed && r === 0 && retries > 0 && endAt() - Date.now() > 60000) { retries--; r--; emit({ type: "log", text: "lean general path: the first call failed, trying the draft once more" }); continue; }
+      if (!wrote.length && finish === "length") { const th = /<think>/i.test(reply) && !/<\/think>/i.test(reply); emit({ type: "log", text: `lean general path: reply cut by the token limit: ${reply.length} chars, ${th ? "STILL INSIDE <think> (the thinking used all tokens)" : "files started: " + (reply.match(/^=== FILE:/gm) || []).length}, ends: ${JSON.stringify(reply.slice(-80))}` }); }
+      if (!wrote.length) {
+        // 2026-12-07 (short real test, task 03: the draft and the repair each took 200+ seconds and "changed no file"; the log did not say why and the next round got the SAME prompt,
+        // so it could only repeat itself). Say what the model really sent, tell the next round why nothing was kept, and show it the real checks of the code as it is now.
+        const gateRefused = rejects.filter((x) => !x.same);
+        const nc = leanNoChange({ round: r, reply, thinkChars: thinkN, blocks: blocksFound, same: sameRels, callFailed, finish });
+        for (const x of nc.rejects) rejects.push(x);
+        emit({ type: "log", text: `lean general path: ${r === 0 ? "draft" : `repair round ${r}`} changed no file (${Math.round(lastCallMs / 1000)}s call${finish ? ", finish " + finish : ""}; ${nc.describe}${gateRefused.length ? "; write gate refused " + gateRefused.map((x) => x.rel + " (" + cutText(String(x.why || ""), 120) + ")").join(", ") : ""})` });
+        try {
+          if (!lastReport && !callFailed && !this.stopped && r < rounds && endAt() - Date.now() >= Math.max(20000, lastCallMs * 1.2) + 50000) {
+            const ck0 = await check();
+            if ((ck0.report.problems || []).length || ck0.report.tests) { lastReport = ck0.report; emit({ type: "log", text: `lean general path: the next round will show the model the real checks of the unchanged code: ${cutText(String((ck0.report.problems || []).join(" | ") + " " + (ck0.report.tests || "")).replace(/\s+/g, " "), 300)}` }); }
+          }
+        } catch {}
+        continue;
+      }
+      // 2026-12-06 SAFETY TEST: no project tests and no new test written by the draft (task 05: the model ignored "also write a test", nothing could catch a wrong output order, and the run said done). One separate call writes a quick check from the task text; it is run like any new test.
+      const needSafety = !testsRun && !newTests.size && route.impl.some((f) => /\.py$/i.test(f));
+      const td0 = testsDone;
+      if (!testsDone && wrote.some((f) => !isTestFile(f)) && (split || needSafety)) { try { await writeTests(); } catch (e) { emit({ type: "log", text: `lean general path: the test call failed (${cutText(String(e?.message || e), 120)})` }); } }
+      const ck = await check();
+      lastReport = ck.report;
+      const label = r === 0 ? "draft" : `repair round ${r}`;
+      const fm = (sc) => `${Math.floor(sc.fails / 100)} problem${Math.floor(sc.fails / 100) === 1 ? "" : "s"}${sc.fails % 100 ? ` + ${sc.fails % 100} failing new test${sc.fails % 100 === 1 ? "" : "s"}` : ""}, ${sc.good} tests passing`;
+      if (leanGeneralAccept(ck.score, best, wrote.length) || (best.round === -1 && ck.score.fails === best.score.fails && !best.files.size)) {
+        best = { score: ck.score, files: await readTouched(), round: r };
+        emit({ type: "log", text: `lean general path: ${label} kept (${wrote.join(", ")}): ${fm(ck.score)} (${Math.round(lastCallMs / 1000)}s call)` });
+      } else {
+        const back = await putBack(best.files);
+        emit({ type: "log", text: `lean general path: ${label} was not better (${fm(ck.score)} vs best ${fm(best.score)}) - put back the best state${back.length ? ": " + back.join(", ") : ""}` });
+        emit({ type: "log", text: `lean general path: why ${label} was not better: ${cutText(String((ck.report?.problems || []).join(" | ") + " " + (ck.report?.tests || "")).replace(/\s+/g, " "), 700)}` });
+      }
+      // W3: the next repair may continue this conversation only when the files on disk are exactly what the model sent, nothing was refused,
+      // no other call wrote a file in between, and this round was kept
+      { let exact = !wasCut && !callFailed && finish !== "length" && !rejects.length && td0 === testsDone && best.round === r && wrote.length > 0 && !!rawReply;
+        if (exact) for (const rel of wrote) { const bb = blocksFound.find((x) => x.rel === rel); let t = null; try { t = await fs.readFile(abs(this.root, rel), "utf8"); } catch {} if (!bb || t !== bb.body) { exact = false; break; } }
+        const tok = (msgsNow.reduce((n, m) => n + String(m.content || "").length, 0) + rawReply.length) / 3;
+        conv = exact && tok < (this.numCtx || 16384) * 0.6 ? [...msgsNow, { role: "assistant", content: rawReply }] : null; }
+      if (best.score.fails === 0 && best.round >= 0) break;
+      // stall rule (OpenCode goal.ts idea): the same problems twice in a row mean the model is not fixing them; stop instead of paying for the same call again
+      { const sig = JSON.stringify([ck.report?.problems || [], String(ck.report?.tests || "").replace(/\d+(\.\d+)?s/g, "")]); if (r > 0 && sig === prevSig && ck.score.fails > 0) { emit({ type: "log", text: "lean general path: the same problems came back after a repair - stopping (a third try would see the same text)" }); break; } prevSig = sig; }
+    }
+    const back = await putBack(best.files);
+    if (back.length) emit({ type: "log", text: `lean general path: put back the best state: ${back.join(", ")}` });
+    for (const f of touched) { try { await fs.access(abs(this.root, f)); this.files.add(f); } catch { this.files.delete(f); } }
+    // 2026-12-05: a model-written NEW test that still fails after the repair rounds is the model's own guess (task 09: code right, own test red, project run failed).
+    // Only when the project's own tests and the code checks are clean, drop exactly those failing new test functions (never an existing test) and say so in the final text.
+    // VERDICT1 refactor rule (root-cause report section 6.5; task 06 blocked Done twice with wrong tests): the task says the results must stay
+    // the same, so a test I wrote that is red now AND red on the OLD code tests behaviour that never existed. It is a wrong test: removed, with a note.
+    const refactorDropped = [];
+    if (isRefactorTask(task) && best.round >= 0 && this._startSnap && !snapshotIsFull(this._startSnap) && process.env.ETA_VERDICT_REFACTOR !== "0") {
+      let tmp = null;
+      try {
+        const ntp = [...newTests].filter((f) => /\.py$/i.test(f) && !ruleTests.has(f));
+        const ncmd = ntp.length ? derivedTestCmd(this.root, ntp) : "";
+        try { await clearPyCache(this.root); } catch {}
+        const o = ncmd ? String(await run(this.root, ncmd)) : "";
+        const fm = o && !envMissing(o) && !/COMMAND FAILED \(timed out/.test(o) ? failedTestNames(o) : new Map();
+        if (fm.size) {
+          tmp = await oldCodeCopy(this.root, this._startSnap, await snapshotCode(this.root), ntp);
+          const ocmd = derivedTestCmd(tmp, ntp); const oo = ocmd ? String(await run(tmp, ocmd)) : "";
+          if (oo && !envMissing(oo) && !/COMMAND FAILED \(timed out/.test(oo)) {
+            for (const [f, names] of fm) {
+              if (!ntp.includes(f)) continue;
+              const bad = failedOnOld(oo, f, [...names]); if (!bad.size) continue;
+              const src = await fs.readFile(abs(this.root, f), "utf8"); const r2 = dropTestFunctions(src, bad); if (!r2.dropped.length) continue;
+              if (/^(?:async\s+)?def\s+test/m.test(r2.src)) await atomicWrite(abs(this.root, f), r2.src, "utf8");
+              else { await fs.unlink(abs(this.root, f)); newTests.delete(f); this.files.delete(f); this.createdFiles.delete(f); touched.delete(f); }
+              refactorDropped.push(...r2.dropped.map((n) => f + "::" + n));
+            }
+          }
+        }
+      } catch (e) { emit({ type: "log", text: `lean general path: the refactor test check could not run (${cutText(String(e?.message || e), 120)})` }); }
+      finally { if (tmp) { try { await fs.rm(tmp, { recursive: true, force: true }); } catch {} } }
+      try { await clearPyCache(this.root); } catch {}
+      if (refactorDropped.length) emit({ type: "log", text: `lean general path: refactor task: removed ${refactorDropped.length} test(s) I wrote that fail on the OLD code too (the results must stay the same, so these tests are wrong): ${refactorDropped.join(", ")}` });
+    }
+    const droppedTests = [];
+    try {
+      const ntp = [...newTests].filter((f) => /\.py$/i.test(f));
+      if (ntp.length && best.round >= 0) {
+        const pre = await check();
+        if (Math.floor(pre.score.fails / 100) === 0 && pre.score.fails > 0) {
+          const ncmd = derivedTestCmd(this.root, ntp);
+          const o = ncmd ? String(await run(this.root, ncmd)) : "";
+          if (o && !envMissing(o) && !/COMMAND FAILED \(timed out/.test(o)) {
+            const failedN = [...failedTestNames(o)].filter(([f]) => !ruleTests.has(f)).reduce((n, [, v]) => n + v.size, 0);
+            let totalNew = 0; try { for (const f of ntp.filter((x) => !ruleTests.has(x))) totalNew +=  ((await fs.readFile(abs(this.root, f), "utf8")).match(/^\s*(?:async\s+)?def\s+test\w*\s*\(/gm) || []).length; } catch {}
+            // 2026-12-06 (task 10 run 1: 8 of 8 new tests failed and they were RIGHT, the code was wrong; dropping them hid the real bug): drop only when a minority fails
+            const dropOk = totalNew > 0 && failedN * 2 < totalNew;
+            if (!dropOk && failedN) emit({ type: "log", text: `lean general path: ${failedN} of ${totalNew} new tests fail, so the code is more likely wrong than the tests - the failing tests are kept` });
+            for (const [f, names] of dropOk ? failedTestNames(o) : []) {
+              if (!newTests.has(f) || ruleTests.has(f)) continue; // RULES1: a red rule test is never removed
+              const cur = await fs.readFile(abs(this.root, f), "utf8");
+              const r2 = dropTestFunctions(cur, names);
+              if (!r2.dropped.length) continue;
+              if (/^(?:async\s+)?def\s+test/m.test(r2.src)) await atomicWrite(abs(this.root, f), r2.src, "utf8");
+              else { await fs.unlink(abs(this.root, f)); newTests.delete(f); this.files.delete(f); }
+              droppedTests.push(...r2.dropped.map((n) => f + "::" + n));
+            }
+            try { await clearPyCache(this.root); } catch {}
+            if (droppedTests.length) emit({ type: "log", text: `lean general path: removed ${droppedTests.length} new test(s) the model wrote that still failed: ${droppedTests.join(", ")}` });
+          }
+        }
+      }
+    } catch {}
+    // final truth from a real run of the checks on what is now on disk
+    let fin = null; try { fin = touched.size ? await check() : null; } catch {}
+    const warnings = [];
+    if (!touched.size || best.round < 0) warnings.push("no change was kept (the model gave no usable files, or nothing was better than the start)");
+    if (fin) {
+      for (const x of (fin.report.rules || [])) warnings.push(x);
+      for (const p of fin.report.problems.filter((_, i) => i < 4)) warnings.push(p);
+      if (fin.report.tests) warnings.push(cutText(fin.report.tests.replace(/\s+/g, " "), 300));
+    }
+    if (droppedTests.length) warnings.push(`I removed ${droppedTests.length} test(s) I wrote myself because they still failed after the repair rounds (${droppedTests.join(", ")}). The project's own tests pass without them. They may have been wrong tests, or they may point to a real bug - please check.`);
+    if (!testsRun && !newTests.size) warnings.push("no tests could run here, so only syntax and imports were checked");
+    // AUDIT 2026-12-07: a new test file that never ran is named as not checked (the Done text used to list it as if it passed)
+    const ranList = fin ? [...newTests].filter((f) => (fin.report.ranNew || []).includes(f)) : [];
+    const notRun = fin && Math.floor(fin.score.fails / 100) === 0 ? [...newTests].filter((f) => !ruleTests.has(f) && !ranList.includes(f)) : [];
+    if (notRun.length) warnings.push(`the new test file${notRun.length === 1 ? "" : "s"} ${notRun.join(", ")} could not be run here, so ${notRun.length === 1 ? "it was" : "they were"} not checked`);
+    // RULES1 coverage gate (2026-12-07, real run 06:28 task 03: "Done" with 1 of 6 rules tested). A rule counts as checked only when its own test RAN at the end and passed,
+    // or it is a guard rule and the project's own tests ran. The rest is named, with the reason, and blocks "Done" (see ruleCoverage in leanrules.mjs).
+    let cov = null;
+    if (fin && ruleList) {
+      const ranSet = new Set(fin.report.ranNew || []); const ranRules = [], why2 = new Map(ruleWhy);
+      for (const [f, info] of ruleTests) { if (ranSet.has(f)) ranRules.push(info.n); else why2.set(info.n, "notrun"); }
+      cov = ruleCoverage({ rules: ruleList, tested: ranRules, testsRun, why: why2 });
+      emit({ type: "log", text: `lean general path: rule coverage: ${cov.tested.length} of ${cov.total} rules have a test that ran and passed${cov.projectOnly.length ? `, ${cov.projectOnly.length} only by the project's own tests` : ""}, ${cov.unchecked.length} not checked${cov.unchecked.length ? " (rule " + cov.unchecked.map((u) => u.n).join(", ") + ")" : ""}` });
+      if (cov.unchecked.length) warnings.unshift(uncheckedRulesText(cov));
+    }
+    // W8 (real run 01:38: in BOTH tasks the code was right, but rule tests the model wrote blind still failed - 5 of 16 in task 03 and 3 in task 10 fail even on
+    // the correct solution. They stayed in the project, so the project's own test folder was red and task 10 failed its hidden check). A rule test that still
+    // fails is taken out of the project at the end; its rule stays NOT confirmed (the warning above blocks "Done"), and the answer says so plainly.
+    const removedRedAll = [];
+    if (fin && rulePlan && ruleTests.size && process.env.ETA_LEANG_KEEP_RED !== "1") {
+      const rrE = rulePlan.runner, removedRed = removedRedAll;
+      for (const [rel, info] of [...ruleTests]) {
+        try {
+          const cmdr = rrE.cmd(this.root, [rel], { derivedTestCmd }); if (!cmdr) continue;
+          try { await clearPyCache(this.root); } catch {}
+          const o = String(await run(this.root, cmdr));
+          if (!o || envMissing(o) || /COMMAND FAILED \(timed out/.test(o)) continue;
+          const fm = rrE.failedNames(o, rel); let failed = fm.get(rel);
+          if (!failed) for (const [k, v] of fm) if (String(k).replace(/\\/g, "/").endsWith(rel)) failed = v;
+          if (!failed || !failed.size) continue;
+          const src = await fs.readFile(abs(this.root, rel), "utf8");
+          const r2 = rrE.dropTests(src, failed); const leftN = rrE.testNames(r2.src).length;
+          if (!leftN) { await fs.unlink(abs(this.root, rel)); newTests.delete(rel); this.files.delete(rel); this.createdFiles.delete(rel); }
+          else await atomicWrite(abs(this.root, rel), r2.src, "utf8");
+          removedRed.push(`${rel} (rule ${info.n}: ${[...failed].join(", ")})`);
+        } catch {}
+      }
+      try { await clearPyCache(this.root); } catch {}
+      if (removedRed.length) {
+        emit({ type: "log", text: `lean general path: took the rule tests that still fail out of the project (the rules stay not confirmed): ${removedRed.join("; ")}` });
+        warnings.push(`I took my own rule tests that still fail out of your project, so your test folder is not left red: ${removedRed.join("; ")}. Those rules are NOT confirmed: the code may miss them, or my test may be wrong. Please check them.`);
+      }
+    }
+    const hardLeft = fin ? Math.floor(fin.score.fails / 100) : 1;
+    emit({ type: "log", text: `lean general path: end after ${roundsRun} model call${roundsRun === 1 ? "" : "s"} in ${Math.round((Date.now() - this.startTime) / 1000)}s: ${fin ? `${hardLeft} problem(s), ${fin.score.good} tests passing` : "nothing written"}` });
+    const ruleLine = [cov ? checkedRulesText(cov) : "", ruleSkipN ? `The task lists ${ruleSkipN} rules, but they were not checked one by one (${cutText(ruleSkip, 160)}).` : ""].filter(Boolean).join(" ");
+    // VERDICT1: the answer comes from the evidence, ranked by kind (verdict.mjs). Facts say "not complete"; the model's own tests can only say
+    // "probably not complete"; "Done" is "proven" only when a test that fails on the old code passes now.
+    const evd = [];
+    if (!touched.size || best.round < 0) evd.push({ kind: "hard", text: "no change was kept (the model gave no usable files, or nothing was better than the start)" });
+    if (this.stopped) evd.push({ kind: "hard", text: "the run was stopped before the end" });
+    if (fin) evd.push(...(fin.report.ev || []));
+    if (droppedTests.length) evd.push({ kind: "own", text: `I removed ${droppedTests.length} test(s) I wrote myself because they still failed after the repair rounds (${droppedTests.join(", ")}); they may point to a real bug` });
+    if (cov && cov.unchecked.length) evd.push({ kind: "cover", text: uncheckedRulesText(cov) });
+    if (removedRedAll.length) evd.push({ kind: "rule", text: `my rule tests that still failed were taken out of your project, so these rules are NOT confirmed: ${cutText(removedRedAll.join("; "), 300)}` });
+    if (!testsRun && !newTests.size) evd.push({ kind: "absence", text: "no tests could run here, so only syntax and imports were checked" });
+    if (notRun.length) evd.push({ kind: "absence", text: `the new test file${notRun.length === 1 ? "" : "s"} ${notRun.join(", ")} could not be run here` });
+    if (ruleSkipN) evd.push({ kind: "absence", text: `the ${ruleSkipN} rules of the task were not checked one by one` });
+    const wantN = testsExpected(task);
+    if (wantN > 0) { const gotN = await this._newTestCount(); if (gotN !== null && gotN < wantN) evd.push({ kind: "count", text: `the task asks for ${wantN} new test${wantN === 1 ? "" : "s"}, but only ${gotN} new test function${gotN === 1 ? " was" : "s were"} added` }); }
+    // proof 1: blind rule tests (written before the code) cover every rule, none is red, and kept tests that failed on the old code pass now
+    if (fin && cov && !cov.unchecked.length && !ruleSkipN && ruleTests.size && !evd.some((e) => e.kind === "rule" || e.kind === "own" || FACT_KINDS.has(e.kind))) {
+      const ranSet = new Set(fin.report.ranNew || []);
+      const f2p = [...ruleTests].filter(([f, info]) => ranSet.has(f) && info.oldFail && info.oldFail.size).reduce((n, [, info]) => n + info.oldFail.size, 0);
+      if (f2p) evd.push({ kind: "proof", text: `${f2p} rule test${f2p === 1 ? "" : "s"} written from the task before the code fail${f2p === 1 ? "s" : ""} on the old code and pass${f2p === 1 ? "es" : ""} now, and every rule of the task has a test.` });
+    }
+    // proof 2: a bug fix in a project with its own tests: new tests fail on the old code and pass now, and the project's tests pass
+    if (fin && wantN > 0 && testsRun && !evd.some((e) => e.kind === "own" || FACT_KINDS.has(e.kind) || e.kind === "proof")) {
+      const p = await this._bugfixProof([...newTests].filter((f) => !ruleTests.has(f) && (fin.report.ranNew || []).includes(f)), emit);
+      if (p) evd.push(p);
+    }
+    const v = decideVerdict(evd);
+    emit({ type: "log", text: `verdict: ${v.level} (${v.facts.length} fact(s), ${v.guesses.length} own-test signal(s), ${v.soft.length} weak signal(s), ${v.proof.length ? "proof" : "no proof"}, ${v.notes.length} opinion note(s))` });
+    const head = fin ? (fin.score.good ? `${fin.score.good} tests pass${ranList.length ? `, including the new tests in ${ranList.join(", ")}` : ""}` : "syntax and imports check out") : "";
+    const notProvenRules = cov ? [...ruleTests.values()].filter((i) => !(i.oldFail && i.oldFail.size)).map((i) => i.n) : [];
+    const checkHint = checkHintFor(task, "") ? checkHintFor(task, "") + (notProvenRules.length ? ` (rules ${notProvenRules.join(", ")} have no test that failed on the old code)` : "") : ruleList && ruleList.length ? `run the program as the task describes and compare the output with these rules of the task${notProvenRules.length ? ` (rules ${notProvenRules.join(", ")} have no test that failed on the old code)` : ""}` : "run the changed program as the task describes and compare the result with the task text";
+    const extra = [v.status === "done" ? ruleLine : "", refactorDropped.length ? `I removed ${refactorDropped.length} test(s) I wrote that fail on the OLD code too; the task says the results must stay the same, so those tests were wrong: ${refactorDropped.join(", ")}.` : "", this._bestNote || ""].filter(Boolean).join("\n");
+    emit({ type: "answer", source: "verdict", text: verdictText(v, { changed: [...this.files], head: v.level === "proven" || v.level === "unproven" ? head : "", check: checkHint, extra }), ...(v.status === "not-done" ? { honest: true } : {}) });
+    try { this.mcp?.stop(); } catch {}
+    emit({ type: "done", files: [...this.files], warnings, suggestion: null, status: v.status, outcome: v.outcome, level: v.level, verdict: cutText([...v.facts, ...v.guesses, ...v.soft, ...v.proof].map((e) => e.text)[0] || v.level, 300) });
+    return true;
+  }
   // LEAN1: the lean path (see leanRoute). Returns true when it handled the whole run (the done event is sent), false when the
   // old path must run (not routed, the tests cannot run, or ETA_LEAN_FALLBACK=1 after a lean run that did not reach green).
+  // TOE1: write tests for an existing Python module. The model writes the tests; plain code checks names, runs them on the real
+  // source, then runs them on small automatic changes of the source (mutants) and sends back every change they did not notice.
+  async _testsOfExistingRun(task, emit) {
+    const snap = this._startSnap;
+    const route = testsOfExistingRoute(task, snap);
+    if (!route.ok) { emit({ type: "log", text: `tests-of-existing: not used (${route.why})` }); return false; }
+    const srcAbs = abs(this.root, route.src), testAbs = abs(this.root, route.testRel);
+    const orig = snap.get(route.src);
+    const names = topLevelNames(orig);
+    // AUDIT 2026-12-07: without pytest this path could never pass ("import pytest" failed the import check every round, then "No module
+    // named pytest" was blamed on the tests). Then the tests are unittest classes (pytest still runs them) and Python's own runner checks them.
+    const style = pytestInstalled() ? "pytest" : "unittest";
+    const cmd = style === "pytest" ? derivedTestCmd(this.root, [route.testRel], true) : `python -B -m unittest ${route.testRel.replace(/\.py$/, "").replace(/\//g, ".")}`;
+    this._detectedTestCmd = cmd;
+    emit({ type: "agent", role: "test-author" });
+    emit({ type: "log", text: `tests-of-existing: writing ${route.testRel} for ${route.src} (${style} style); the source is locked as the truth, tests are checked on the real code and on automatic mutants` });
+    const steps = [`Write ${route.testRel} from the real code in ${route.src}`, "Check every imported name exists, run the tests on the real code", "Change the code a little (mutants): the tests must notice", "Fix the tests, keep the best version. The source is never changed"];
+    emit({ type: "plan", text: steps.map((s, i) => `${i + 1}. ${s}`).join("\n"), steps });
+    emit({ type: "narration", text: `You asked for tests of ${route.src}. I treat that file as correct and write only the tests.` });
+    const ROUNDS = Math.max(1, Math.min(6, Number(process.env.ETA_TOE_ROUNDS) || 4));
+    const budget = Number(process.env.ETA_TOE_BUDGET_MS) > 0 ? Number(process.env.ETA_TOE_BUDGET_MS) : 12 * 60 * 1000;
+    // AUDIT 2026-12-07 (short real run, task 07): the model call had NO time limit and the run sat silent for 14 minutes. Now every call has a hard cap, an idle limit and a progress line.
+    const callCapMs = Number(process.env.ETA_TOE_CALL_CAP_MS) > 0 ? Number(process.env.ETA_TOE_CALL_CAP_MS) : 300000, idleCapMs = Number(process.env.ETA_TOE_IDLE_MS) > 0 ? Number(process.env.ETA_TOE_IDLE_MS) : 180000;
+    const endAt = Math.min(Date.now() + budget, this._deadlineAt ? this._deadlineAt - 60000 : Infinity);
+    // AUDIT 2026-12-07: "0 tests ran" is not a pass (a test file whose tests were not found passed every check and caught no change)
+    const passed = (o) => !envMissing(o) && !/COMMAND FAILED/.test(o) && !noTestsRan(o);
+    const restoreSrc = async () => { try { if ((await fs.readFile(srcAbs, "utf8")) !== orig) await atomicWrite(srcAbs, orig, "utf8"); } catch { try { await atomicWrite(srcAbs, orig, "utf8"); } catch {} } try { await clearPyCache(this.root); } catch {} };
+    const hasTest = (x) => /^\s*(?:async\s+)?def\s+test\w*\s*\(/m.test(String(x || ""));
+    const CUT_NOTE = "Your last reply was cut off before it was finished (length or time limit). Write a SHORTER file: at most 12 tests, each test 6 lines or fewer, no long comments, no docstrings.";
+    let badReply = false; let best = null, prevTest = "", problems = "", calls = 0, lastCallMs = 30000, wasCut = false, addNote = "", envProblem = "", lastRun = "", slowCuts = 0;
+    const removedWrong = new Set();
+    try { await fs.mkdir(path.dirname(testAbs), { recursive: true }); } catch {}
+    for (let r = 0; r < ROUNDS && !this.stopped; r++) {
+      if (r > 0 && endAt - Date.now() < lastCallMs * 1.3 + 20000) { emit({ type: "log", text: "tests-of-existing: stopping, time budget used" }); break; }
+      // ADD MODE (audit 2026-12-07, task 07 runs): the whole-file rewrite hit the length limit and cut off exactly the NEW tests, every round.
+      // Once a file passes on the real code, a round asks only for the new tests and plain code adds them to the kept file.
+      const addMode = !!(best && best.pass);
+      emit({ type: "narration", text: r === 0 ? "Writing the tests." : addMode ? `Round ${r + 1}: adding tests for the code changes the tests did not notice.` : `Round ${r + 1}: fixing what the checks found.` });
+      const msgs = addMode
+        ? [{ role: "system", content: testsToAddRules(style) }, { role: "user", content: testsToAddPrompt({ task, src: route.src, srcText: orig, module: route.module, names, testRel: route.testRel, current: best.content, survivors: best.survivors, removed: [...removedWrong], note: addNote }) }]
+        : [{ role: "system", content: testsOfExistingRules(style) }, { role: "user", content: testsOfExistingPrompt({ task, src: route.src, srcText: orig, module: route.module, names, testRel: route.testRel, prevTest, problems: wasCut && problems && problems !== CUT_NOTE ? problems + "\n" + CUT_NOTE : problems }) }];
+      const c0 = Date.now(); let reply = "", fin = "", cutWhy = "", callErr = null, speedLine = "";
+      const callCap = Math.max(Math.min(callCapMs, 60000), Math.min(callCapMs, endAt - Date.now()));
+      try { const res = await cappedStreamCall(chatStream, { messages: msgs, model: this.model, numCtx: this.numCtx, maxTokens: 4096, temperature: r === 0 ? 0.2 : badReply ? 0.7 : 0.4, capMs: callCap, idleMs: idleCapMs, emit, label: "tests-of-existing", stopWhen: () => this.stopped }); reply = res.text || ""; fin = res.finish || ""; cutWhy = res.cut || ""; callErr = res.error || null; speedLine = res.speed || ""; }
+      catch (e) { callErr = e; }
+      badReply = false; // TOE3: set again below only if this reply is not usable either
+      if (this.stopped) break;
+      if (callErr && !reply.trim() && !cutWhy) { emit({ type: "log", text: "tests-of-existing: model call failed: " + cutText(String(callErr?.message || callErr), 120) }); if (!addMode) problems = "The last call failed; write the full test file again."; continue; }
+      lastCallMs = Date.now() - c0; calls++;
+      if (speedLine) emit({ type: "log", text: "tests-of-existing: " + speedLine });
+      let content = stripFences(reply);
+      const cutBy = fin === "length" ? "length" : cutWhy || (callErr ? "error" : ""); // the reply is not finished: length limit, our time limit, no new text, or a broken connection
+      wasCut = !!cutBy; if (cutWhy === "time" || cutWhy === "idle" || cutWhy === "nofirst") slowCuts++;
+      if (wasCut) { const cut = trimCutTail(content); const why = cutBy === "length" ? "the length limit" : cutBy === "time" ? `the time limit of ${Math.round(callCap / 1000)}s (the model is too slow for this)` : cutBy === "idle" ? `the model sending nothing new for ${Math.round(idleCapMs / 1000)}s` : cutBy === "nofirst" ? "the model sending no text" : `a broken connection (${cutText(String(callErr?.message || callErr), 80)})`; emit({ type: "log", text: `tests-of-existing: the reply was CUT OFF by ${why}${cutBy === "time" ? "" : ` (${Math.round(lastCallMs / 1000)}s)`}; ${cut ? "the unfinished last test was dropped, the complete tests are kept" : "no complete test was left"}` }); content = cut; if (!addMode) problems = CUT_NOTE; else addNote = "Your last reply was cut off before it was finished (length or time limit). Write at most 4 short new tests."; }
+      let newNames = null; // add mode: the names of the tests this round added
+      if (addMode && content) {
+        const mg = mergeNewTests(best.content, content);
+        if (mg.full) emit({ type: "log", text: "tests-of-existing: the reply repeats the whole file; it is checked as a full new file" });
+        else if (!mg.added.length) { addNote = "Your last reply added no new test. Reply with the new test functions only."; emit({ type: "log", text: "tests-of-existing: the reply added no new test" }); continue; }
+        else { newNames = mg.added; content = mg.src; emit({ type: "log", text: `tests-of-existing: ${mg.added.length} new test(s) added to the kept file (${mg.added.filter((_, i) => i < 6).join(", ")})${mg.skipped.length ? `; ${mg.skipped.length} repeated part(s) skipped` : ""}` }); }
+      }
+      if (!looksLikePython(content) || !hasTest(content)) { if (!addMode && (!wasCut || content.length < 400)) { problems = `Your reply was not a Python test file${content.trim() ? ` (it began: ${JSON.stringify(cutText(content.trim(), 120))})` : " (it was empty)"}. Reply with the raw test file only.`; badReply = true; } emit({ type: "log", text: `tests-of-existing: reply was not a Python test file, asking again (finish: ${fin || "none"}, cut: ${cutBy || "no"}${callErr ? `, error: ${cutText(String(callErr?.message || callErr), 100)}` : ""}, ${reply.length} characters, starts: ${JSON.stringify(cutText(String(reply), 200))})` }); continue; }
+      await atomicWrite(testAbs, content, "utf8");
+      this.files.add(route.testRel); this.createdFiles.add(route.testRel);
+      // a syntax error inside ONE test: plain code drops that test and checks again (up to 4 times), instead of throwing the whole file away
+      let g = await gate(this.root, route.testRel); let fixed = content; const synDropped = [];
+      for (let k = 0; !g.ok && k < 4; k++) {
+        const nm = testNameAtLine(fixed, syntaxErrorLine(g.msg));
+        if (!nm || (newNames && !newNames.includes(nm))) break;
+        const d = dropTestsByName(fixed, [nm]);
+        if (!d.dropped.length || !hasTest(d.src)) break;
+        fixed = d.src; synDropped.push(nm);
+        await atomicWrite(testAbs, fixed, "utf8"); g = await gate(this.root, route.testRel);
+      }
+      if (!g.ok) {
+        if (!addMode) { prevTest = content; problems = "Syntax problem: " + cutText(String(g.msg || ""), 300); } else addNote = "Your last new tests had a syntax error: " + cutText(String(g.msg || ""), 200);
+        emit({ type: "log", text: "tests-of-existing: syntax gate failed, asking again" }); continue;
+      }
+      if (synDropped.length) { content = fixed; if (newNames) newNames = newNames.filter((n) => !synDropped.includes(n)); emit({ type: "log", text: `tests-of-existing: ${synDropped.length} test(s) with a syntax error removed by plain code (${synDropped.join(", ")}); the other tests are kept` }); }
+      if (newNames && !newNames.length) { addNote = "All your last new tests had a syntax error."; await atomicWrite(testAbs, best.content, "utf8"); continue; }
+      if (!addMode) prevTest = content;
+      const miss = missingNames(content, route.module, orig);
+      if (miss.length) {
+        const msg = `These names do not exist in ${route.src}: ${miss.join(", ")}. Real names: ${[...names].join(", ")}.`;
+        if (!addMode) problems = msg + " Remove the tests that use the missing names (the source must not change)."; else addNote = msg + " Use only the real names.";
+        emit({ type: "log", text: `tests-of-existing: tests import names that do not exist (${miss.join(", ")}); sent back` }); continue;
+      }
+      try { await clearPyCache(this.root); } catch {}
+      let out = String(await run(this.root, cmd)); lastRun = content;
+      // a missing module or tool is the PC's problem, not the tests' (it used to be sent back as "the TESTS are wrong")
+      if (envMissing(out)) { envProblem = ((/No module named[^\n]*/.exec(out) || /[^\n]*(?:is not recognized as an internal|command not found)[^\n]*/.exec(out) || ["a needed tool is missing"])[0]).trim(); emit({ type: "log", text: `tests-of-existing: the tests cannot run on this PC (${cutText(envProblem, 120)}); not a fault of the tests, stopping` }); break; }
+      if (!passed(out)) {
+        // tests that fail on the REAL code are wrong tests (the source is the truth): plain code drops them by name and keeps the rest.
+        // In add mode only new tests may be dropped: a kept test that fails now means the addition broke the file.
+        const bad = failingTests(out);
+        const okDrop = bad.size > 0 && (!newNames || [...bad].every((n) => newNames.includes(n)));
+        const d = okDrop ? dropTestsByName(content, bad) : { src: content, dropped: [] };
+        if (d.dropped.length && hasTest(d.src) && (!newNames || newNames.some((n) => !d.dropped.includes(n)))) {
+          await atomicWrite(testAbs, d.src, "utf8"); try { await clearPyCache(this.root); } catch {}
+          const out2 = String(await run(this.root, cmd));
+          if (passed(out2)) {
+            content = d.src; out = out2; lastRun = content; for (const n of d.dropped) removedWrong.add(n);
+            if (newNames) newNames = newNames.filter((n) => !d.dropped.includes(n));
+            if (!addMode) prevTest = content;
+            emit({ type: "log", text: `tests-of-existing: ${d.dropped.length} test(s) fail on the real code, so their expected values are wrong; removed by plain code (${d.dropped.filter((_, i) => i < 6).join(", ")}); the other tests pass` });
+          } else await atomicWrite(testAbs, content, "utf8");
+        }
+      }
+      if (!passed(out)) {
+        let fh = ""; try { fh = failuresBlock(out, 4); } catch {}
+        if (!addMode) problems = `The tests FAIL on the real source, which is correct, so the TESTS are wrong. Fix the expected values or remove the wrong test.\n${fh || cutText(out, 1200)}`;
+        else { addNote = `Your last new tests failed on the real code (the code is correct, so the expected values were wrong):\n${fh || cutText(out, 800)}`; await atomicWrite(testAbs, best.content, "utf8"); }
+        const ts = summarizeTests(out); const fails = ts && ts.fails > 0 ? ts.fails : Infinity;
+        if (!best || (!best.pass && fails < best.fails)) best = { content, killed: -1, total: 0, survivors: [], pass: false, fails };
+        emit({ type: "log", text: "tests-of-existing: the tests fail on the real code, sent back" }); continue;
+      }
+      const mutants = makeMutants(orig, 14);
+      let killed = 0; const survivors = [];
+      try {
+        for (const m of mutants) {
+          if (this.stopped) break;
+          await atomicWrite(srcAbs, m.text, "utf8"); try { await clearPyCache(this.root); } catch {}
+          const mo = String(await run(this.root, cmd));
+          if (!passed(mo)) killed++; else survivors.push(m);
+        }
+      } finally { await restoreSrc(); }
+      emit({ type: "log", text: `tests-of-existing: round ${r + 1}: tests pass on the real code; they caught ${killed} of ${mutants.length} automatic code changes` });
+      const cand = { content, killed, total: mutants.length, survivors, pass: true };
+      const better = !best || !best.pass || cand.killed > best.killed || (!addMode && cand.killed === best.killed && cand.content.length <= best.content.length);
+      if (better) { best = cand; addNote = ""; }
+      else { await atomicWrite(testAbs, best.content, "utf8"); addNote = "Your last new tests passed, but they did not notice any of the changes below. Test exactly the changed boundary or number."; emit({ type: "log", text: "tests-of-existing: the new tests caught no extra change; the kept file stays as it was" }); }
+      if (!best.survivors.length) break;
+    }
+    await restoreSrc();
+    if (best) { await atomicWrite(testAbs, best.content, "utf8"); this.files.add(route.testRel); }
+    else if (envProblem && lastRun) { await atomicWrite(testAbs, lastRun, "utf8"); this.files.add(route.testRel); } // kept, but NOT checked: said below
+    else { try { await fs.unlink(testAbs); } catch {} this.files.delete(route.testRel); this.createdFiles.delete(route.testRel); }
+    // final truth: run the kept tests on the real source and make sure the source is unchanged
+    let finalOut = ""; try { await clearPyCache(this.root); finalOut = best ? String(await run(this.root, cmd)) : ""; } catch {}
+    const ok = !!best && best.pass && passed(finalOut);
+    const srcSame = (await fs.readFile(srcAbs, "utf8").catch(() => null)) === orig;
+    const srcLines = orig.split("\n");
+    const warnings = [];
+    if (!srcSame) warnings.push(`${route.src} was changed (the task said not to)`);
+    if (envProblem) warnings.push(`the tests could not run on this PC (${cutText(envProblem, 100)}), so they are NOT checked${!best && lastRun ? `; ${route.testRel} is kept unchecked` : ""}`);
+    if (best && best.pass && best.survivors.length) warnings.push(`the tests pass on the real code, but they do not notice ${best.survivors.length} of ${best.total} small code changes (${best.survivors.filter((_, i) => i < 3).map((m) => `line ${m.line} "${String(srcLines[m.line - 1] || "").trim()}": ${m.what}`).join("; ")}); those parts are not really tested yet`);
+    if (!ok && !envProblem) warnings.push(best ? "the tests do not pass on the real code" : "no usable test file was produced");
+    // AUDIT 2026-12-07: name a slow model whenever the answer is not a clean Done (a slow first call can leave tests that pass but miss many code changes)
+    if (slowCuts && (!ok || warnings.length)) { const slowTxt = slowCuts === calls ? (calls === 1 ? "the model call was" : `all ${calls} model calls were`) : `${slowCuts} of the ${calls} model calls ${slowCuts === 1 ? "was" : "were"}`; warnings.push(`the model was too slow: ${slowTxt} stopped early (limit: ${Math.round(callCapMs / 1000)}s per call, or ${Math.round(idleCapMs / 1000)}s with no new text)`); }
+    const gone = [...removedWrong].filter((n) => !new RegExp(`def\\s+${n}\\s*\\(`).test(best?.content || ""));
+    const goneNote = gone.length ? ` ${gone.length} test${gone.length === 1 ? " was" : "s were"} removed because ${gone.length === 1 ? "it" : "they"} failed on the real code (wrong expected value${gone.length === 1 ? "" : "s"}).` : "";
+    const t = summarizeTests(finalOut);
+    // VERDICT1: the tests are the product. Facts: the source changed, the tests fail on the real code, no test file. The small-code-change check
+    // blocks only when at least half of the changes are missed (mutationBlocks); fewer missed = "Done, not proven" naming the missed lines.
+    const evd = [];
+    if (!srcSame) evd.push({ kind: "hard", text: `${route.src} was changed (the task said not to)` });
+    if (!ok && !envProblem) evd.push({ kind: "hard", text: best ? "the tests do not pass on the real code" : "no usable test file was produced" });
+    if (envProblem) evd.push({ kind: "absence", text: `the tests could not run on this PC (${cutText(envProblem, 100)}), so they are NOT checked` });
+    if (best && best.pass && best.survivors.length) evd.push({ kind: "mutation", survived: best.survivors.length, total: best.total, text: `the tests pass on the real code, but they do not notice ${best.survivors.length} of ${best.total} small code changes (${best.survivors.filter((_, i) => i < 3).map((m) => `line ${m.line} "${String(srcLines[m.line - 1] || "").trim()}": ${m.what}`).join("; ")})` });
+    if (ok && best && !best.survivors.length) evd.push({ kind: "proof", text: `${route.testRel}: ${t ? `${t.pass} of ${t.total} tests pass` : "the tests pass"} on the real code and they caught all ${best.total} automatic code changes; ${route.src} is unchanged.` });
+    const v = decideVerdict(evd);
+    emit({ type: "log", text: `verdict: ${v.level} (tests-of-existing)` });
+    const slowW = warnings.find((w) => /the model was too slow/.test(w)) || "";
+    emit({ type: "answer", source: "verdict", text: verdictText(v, { changed: [...this.files], check: `read the lines the tests do not notice and add a test for each`, extra: [goneNote.trim(), slowW].filter(Boolean).join("\n"), tail: `(${calls} model call${calls === 1 ? "" : "s"}; the result above is from real test runs.)` }), ...(v.status === "not-done" ? { honest: true } : {}) });
+    try { this.mcp?.stop(); } catch {}
+    emit({ type: "done", files: [...this.files], warnings, suggestion: null, status: v.status, outcome: v.outcome, level: v.level });
+    return true;
+  }
+
   async _leanRun(task, emit, approve, testCmd) {
     let cmd = testCmd;
     const snap = this._startSnap;
@@ -7031,6 +8159,7 @@ export class Agent {
     const out0 = String(await run(this.root, cmd));
     let lastTestMs = Date.now() - t0;
     if (envMissing(out0) || /COMMAND FAILED \(timed out/.test(out0)) { emit({ type: "log", text: `lean path: not used (the test command ${cmd} cannot run here)` }); return false; }
+    if (noTestsRan(out0)) { emit({ type: "log", text: `lean path: not used (the test command ${cmd} ran no test)` }); return false; } // AUDIT 2026-12-07
     const s0 = sco(out0);
     if (leanGreen(out0, s0)) { emit({ type: "log", text: "lean path: not used (the tests already pass at the start)" }); return false; }
     const envR = String(process.env.ETA_LEAN_ROUNDS ?? "").trim();
@@ -7155,15 +8284,24 @@ export class Agent {
     ];
     const finalOut = this._finalTestOut || best.out;
     const t = summarizeTests(finalOut);
-    if (vd && vd.ok && !warnings.length) {
-      emit({ type: "answer", text: `Done: ${t ? `${t.pass} of ${t.total} tests pass` : "the tests pass"} (${cmd}). Changed: ${[...this.files].join(", ") || "(nothing)"}.` });
-    } else {
-      let fh = ""; try { fh = failuresBlock(finalOut, FAIL_HEAD_MAX); } catch {}
-      const head = t ? `⚠ Not fully complete - ${t.pass}/${t.total} tests passing, ${t.fails} still failing.` : "⚠ Not fully complete.";
-      emit({ type: "answer", text: `${head}${warnings.length ? "\n" + warnings.filter((_, i) => i < 5).map((w) => "• " + w).join("\n") : ""}${fh ? "\n\n" + fh.trim() : ""}${this._savedDrafts?.length ? `\n\nDrafts kept before a restore: ${this._savedDrafts.join(", ")}` : ""}\n\n(This is the verified result from a real test run.)`, honest: true });
-    }
+    // VERDICT1: the same evidence ranking as the other paths (verdict.mjs)
+    const evd = [];
+    if (vd && !vd.ok) evd.push({ kind: await this._redGateKind(), text: vd.text || "the tests still fail" });
+    for (const [f, g] of Object.entries(this.gates)) if (g && !g.ok) evd.push({ kind: "hard", text: `syntax gate failing: ${f} (${g.msg})` });
+    if (!vd) evd.push({ kind: "hard", text: "the tests could not be measured at the end" });
+    if (this.stopped) evd.push({ kind: "hard", text: "the run was stopped before the end" });
+    if (this._bestNote) evd.push({ kind: "guess", text: this._bestNote });
+    const wantN = testsExpected(task);
+    if (wantN > 0) { const gotN = await this._newTestCount(); if (gotN !== null && gotN < wantN) evd.push({ kind: "count", text: `the task asks for ${wantN} new test${wantN === 1 ? "" : "s"}, but only ${gotN} new test function${gotN === 1 ? " was" : "s were"} added` }); }
+    if (wantN > 0 && vd && vd.ok && !evd.some((e) => FACT_KINDS.has(e.kind) || e.kind === "own")) { const p = await this._bugfixProof([...this.files].filter((f) => isTestFile(f)), emit); if (p) evd.push(p); }
+    const v = decideVerdict(evd);
+    emit({ type: "log", text: `verdict: ${v.level} (lean path)` });
+    let fh = ""; if (v.status === "not-done") { try { fh = failuresBlock(finalOut, FAIL_HEAD_MAX); } catch {} }
+    const head = t ? (v.status === "done" ? `${t.pass} of ${t.total} tests pass (${cmd})` : `${t.pass}/${t.total} tests passing, ${t.fails} still failing`) : "";
+    const extra = [fh ? fh.trim() : "", this._savedDrafts?.length ? `Drafts kept before a restore: ${this._savedDrafts.join(", ")}` : ""].filter(Boolean).join("\n\n");
+    emit({ type: "answer", source: "verdict", text: verdictText(v, { head, changed: [...this.files], extra, check: checkHintFor(task, "run the changed code the way the task describes and compare the result with the task text"), tail: "(This is the verified result from a real test run.)" }), ...(v.status === "not-done" ? { honest: true } : {}) });
     try { this.mcp?.stop(); } catch {}
-    emit({ type: "done", files: [...this.files], warnings, suggestion: null, ...(vd ? { status: vd.status, outcome: vd.code, verdict: vd.text } : {}) });
+    emit({ type: "done", files: [...this.files], warnings, suggestion: null, status: v.status, outcome: v.status === "not-done" && vd && !vd.ok ? vd.code : v.outcome, level: v.level, verdict: vd && !vd.ok ? vd.text : cutText([...v.facts, ...v.guesses, ...v.soft, ...v.proof].map((e) => e.text)[0] || v.level, 300) });
     return true;
   }
   // GATE1 "NEVER WORSE THAN THE BEST STATE SEEN": at the end of every run (normal end, deadline, cancel, error), measure the project
@@ -7333,6 +8471,7 @@ export class Agent {
         out = String(await run(this.root, cmd));
         if (envMissing(out)) couldNotRun = "the test runner is not installed on this PC";
         else if (/timed out after/i.test(out) && /COMMAND FAILED/.test(out)) couldNotRun = "the test command timed out";
+        else if (noTestsRan(out)) couldNotRun = "the test command ran no test at all (0 found), so nothing was checked"; // AUDIT 2026-12-07
         fails = countFailing(out);
         green = !couldNotRun && !/COMMAND FAILED/.test(out) && !(fails > 0);
         this._finalTestOut = out;
@@ -7411,18 +8550,21 @@ export class Agent {
       const _mark = (p) => { const n = Date.now(); _acc[_ph] = (_acc[_ph] || 0) + (n - _pt); _ph = p; _pt = n; };
       const emitT = (e) => {
         try {
-          if (e && e.type === "answer" && !e.honest && typeof e.text === "string") this._lastAnswer = e.text; // STRONG2 B7
+          if (e && e.type === "answer" && !e.honest && e.source !== "verdict" && typeof e.text === "string") this._lastAnswer = e.text; // STRONG2 B7 (VERDICT1: the measured answer is not the model's message)
+          if (isHonestAnswer(e) && !this._honestAnswer) this._honestAnswer = String(e.text || "not complete"); // AUDIT 2026-12-07: a "not complete" answer blocks the status "done"
+          if (e && e.type === "done") { e = settleDone(e, this._honestAnswer); this._doneSent = true; }
           if (e && e.type === "agent" && e.role) _mark(e.role);
           else if (e && e.type === "log" && /^(test gate|regression|baseline|\$ python -m pytest|inspector)/i.test(String(e.text || ""))) _mark(/^inspector/i.test(e.text) ? "inspector" : "tests");
         } catch {}
         return emit(e);
       };
-      this._lastAnswer = "";
+      this._lastAnswer = ""; this._honestAnswer = ""; this._doneSent = false;
       // GATE1: the best-state guarantee also runs when _run throws or returns early (deadline, cancel, error). On the normal path it
       // already ran inside _run, before the final status, and this second call does nothing.
       let _out, _err = null;
       try { _out = await this._run(task, emitT, approve); } catch (e) { _err = e; }
-      try { await this._bestEverGuard(this._detectedTestCmd, emitT, _err ? "error" : "exit"); } catch {}
+      // AUDIT 2026-12-07: never after the final answer (run 20261204-053232 task 10: the guard put back a draft the lean path had rejected, after "done")
+      if (!this._doneSent) { try { await this._bestEverGuard(this._detectedTestCmd, emitT, _err ? "error" : "exit"); } catch {} }
       try { if (_testTaps.get(_tapKey(this.root))) _testTaps.delete(_tapKey(this.root)); } catch {}
       if (_err) throw _err;
       // STRONG2 B7 SUMMARY-NAME CHECK (report only): names in the model's own final message that exist in no project file
@@ -7570,13 +8712,29 @@ export class Agent {
       }
     }
     this._detectedTestCmd = testCmd || ""; // SPEED1 #3/#7: the one test command the executor is told to use
+    // TOE1 (2026-12-03): "write tests for code that already exists" is the reverse of "make code pass tests": the source is the truth, the tests are the product.
+    if (!this.stopped && process.env.ETA_TOE !== "0") {
+      let handledToe = false;
+      try { this._noTaps = true; handledToe = await this._testsOfExistingRun(task, emit); }
+      catch (e) { emit({ type: "log", text: "tests-of-existing flow failed, using the normal path: " + cutText(String(e?.message || e), 160) }); }
+      finally { this._noTaps = false; }
+      if (handledToe) return;
+    }
     // LEAN1: a small task whose given tests are the spec takes the lean path (draft, test, bounded repair, best state kept).
     // It returns false when it does not apply; then the old path below runs exactly as before.
     if (!this.stopped) {
       let handled = false;
       try { handled = await this._leanRun(task, emit, approve, testCmd); }
-      catch (e) { emit({ type: "log", text: "lean path failed, using the full path: " + cutText(String(e?.message || e), 160) }); this.lockedFiles = new Set(); this.authoritativeTests = {}; this._leanPath = false; }
+      catch (e) { emit({ type: "log", text: "lean path failed, using the full path: " + cutText(String(e?.message || e), 160) }); await this._backToStart(emit, "the lean path failed"); this.lockedFiles = new Set(); this.authoritativeTests = {}; this._leanPath = false; }
       if (handled) return;
+      this._detectedTestCmd = testCmd || "";
+    }
+    // LEANG (2026-12-04): a feature/bug task on a multi-file project (5+ source files) takes the general lean path.
+    if (!this.stopped && process.env.ETA_LEANG !== "0") {
+      let handledG = false;
+      try { handledG = await this._leanGeneralRun(task, emit, approve, testCmd); }
+      catch (e) { emit({ type: "log", text: "lean general path failed, using the full path: " + cutText(String(e?.message || e), 160) }); await this._backToStart(emit, "the lean general path failed"); this.lockedFiles = new Set(); this.authoritativeTests = {}; this._leanPath = false; }
+      if (handledG) return;
       this._detectedTestCmd = testCmd || "";
     }
 
@@ -8370,28 +9528,37 @@ What ${t} checks (${d.shown} of ${d.total} tests listed; read_file the file for 
     // "command still failing: python -m pytest -q" was shown after a green run of the project's own command).
     try { this._dropStaleTestFailures(testCmd); } catch {}
     // HONEST completion: unresolved failures are reported, never hidden.
+    // VERDICT1: every finding is also kept with its kind (verdict.mjs). Only facts and the model's own red tests can block "Done"; the
+    // reviewer (wrong 2 of 4 in the replay) and "command still failing" (wrong 5 of 6) are notes; they never block.
+    const evd = [];
+    const K = (kind, list) => { for (const t of list) evd.push({ kind, text: t }); return list; };
     const warnings = [
-      ...Object.entries(this.gates).filter(([, g]) => g && !g.ok).map(([f, g]) => `syntax gate failing: ${f} (${g.msg})`),
-      ...Object.entries(this.lspDiags).filter(([, e]) => e && e.length).map(([f, e]) => `language-server error in ${f}: ${e.length} (e.g. ${String(e[0]?.message || "").slice(0, 90)})`),
-      ...[...this.failedCmds.keys()].map((c) => `command still failing: ${c}`),
-      ...Object.entries(this.pages).filter(([, p]) => p && !p.ok).map(([f, p]) => `browser check failing: ${f} (${p.errors[0] || ""})`),
-      ...(this.reviewUnresolved ? [`${this._finalGreen ? "reviewer opinion (NOT confirmed - every test passes): " : "reviewer still unsatisfied: "}${this.reviewUnresolved.replace(/^.*NEEDS_WORK.*$/im, "").trim().split("\n").slice(0, 4).join(" / ").slice(0, 300)}`] : []),
-      ...(this._droppedNewTests || []).map((n) => `the new test ${n} could not be made to pass and was removed, so the test you asked for is still missing`),
-      ...(await this.apiProblemsNow().catch(() => [])).map((b) => `${b.file} line ${b.line}: ${b.msg} (the language's own library has no such name)`),
-      ...(await this.specGapsNow(task).catch(() => [])).map((g) => `the task says "${g.phrase}" but no changed file shows it (${g.hint})`),
-      ...missingLiterals.map((l) => `the task says to print "${l.full}" but that wording is not in any changed file`),
-      ...missingContractNames.map((n) => `contract requires \`${n}\` but it was never defined in any file this run touched`),
-      ...degenerateRatios,
-      ...degenerateTestExpectations,
-      ...duplicateLiteralKeys,
+      ...K("hard", Object.entries(this.gates).filter(([, g]) => g && !g.ok).map(([f, g]) => `syntax gate failing: ${f} (${g.msg})`)),
+      ...K("hard", Object.entries(this.lspDiags).filter(([, e]) => e && e.length).map(([f, e]) => `language-server error in ${f}: ${e.length} (e.g. ${String(e[0]?.message || "").slice(0, 90)})`)),
+      ...K("guess", [...this.failedCmds.keys()].filter((c) => !testCmd || cmdKey(c) !== cmdKey(testCmd)).map((c) => `command still failing: ${c}`)),
+      ...K("crash", this._crashFindings(testCmd)),
+      ...K("hard", Object.entries(this.pages).filter(([, p]) => p && !p.ok).map(([f, p]) => `browser check failing: ${f} (${p.errors[0] || ""})`)),
+      ...K("opinion", this.reviewUnresolved ? [`${this._finalGreen ? "reviewer opinion (NOT confirmed - every test passes): " : "reviewer opinion (not confirmed by a test): "}${this.reviewUnresolved.replace(/^.*NEEDS_WORK.*$/im, "").trim().split("\n").slice(0, 4).join(" / ").slice(0, 300)}`] : []),
+      ...K("count", (this._droppedNewTests || []).map((n) => `the new test ${n} could not be made to pass and was removed, so the test you asked for is still missing`)),
+      ...K("plain", (await this.apiProblemsNow().catch(() => [])).map((b) => `${b.file} line ${b.line}: ${b.msg} (the language's own library has no such name)`)),
+      ...K("plain", (await this.specGapsNow(task).catch(() => [])).map((g) => `the task says "${g.phrase}" but no changed file shows it (${g.hint})`)),
+      ...K("plain", missingLiterals.map((l) => `the task says to print "${l.full}" but that wording is not in any changed file`)),
+      ...K("guess", missingContractNames.map((n) => `contract requires \`${n}\` but it was never defined in any file this run touched`)),
+      ...K("guess", [...degenerateRatios, ...degenerateTestExpectations, ...duplicateLiteralKeys]),
     ];
+    // the test command itself: the red gate's measured result (hard when the project's own start tests fail, "own" when only tests the model added fail)
+    if (this._verdict && !this._verdict.ok) evd.push({ kind: await this._redGateKind(), text: this._verdict.text || "the tests still fail" });
+    else if (!this._verdict && testCmd && this.failedCmds.has(cmdKey(testCmd))) evd.push({ kind: "hard", text: `the test command still fails: ${testCmd}` });
+    { const wantN = testsExpected(task); if (wantN > 0 && !(this._droppedNewTests || []).length) { const gotN = await this._newTestCount(); if (gotN !== null && gotN < wantN) evd.push({ kind: "count", text: `the task asks for ${wantN} new test${wantN === 1 ? "" : "s"}, but only ${gotN} new test function${gotN === 1 ? " was" : "s were"} added` }); } }
     // HONEST completion — NOT "giving up". The local model + strong agent did their
     // best; the result stands (offline, free). Cloud is a purely OPTIONAL extra: only
     // mention it, and never require it — a user with no cloud budget finishes locally.
     let suggestion = null;
     // STRONG1 #1: the measured verdict leads the warnings, so every report (UI, ACP, harness) starts with it.
     if (this._verdict && !this._verdict.ok && this._verdict.text && !warnings.includes(this._verdict.text)) warnings.unshift(this._verdict.text);
-    const stillFailing = warnings.length > 0 || (testCmd && this.failedCmds.has(cmdKey(testCmd)));
+    for (const e of evd) if (!warnings.includes(e.text)) warnings.push(e.text);
+    const v0 = decideVerdict(evd);
+    const stillFailing = v0.status === "not-done";
     if (stillFailing) {
       const local = /localhost|127\.0\.0\.1/.test(provider.base);
       const hasCloud = !!(provider.cloudFallback && provider.cloudFallback.model);
@@ -8403,12 +9570,12 @@ What ${t} checks (${d.shown} of ${d.total} tests listed; read_file the file for 
     // If the run ends with unresolved failures, emit an authoritative final answer with
     // the REAL test count so a false success can never be the last word the user sees.
     if (stillFailing) {
-      let head = "⚠ Not fully complete.";
+      let head = "";
       let apiNote = "";
       if (testCmd) {
         try {
           const rawOut = String(await run(this.root, testCmd));
-          const t = summarizeTests(rawOut); if (t) head = `⚠ Not fully complete — ${t.pass}/${t.total} tests passing, ${t.fails} still failing.`;
+          const t = summarizeTests(rawOut); if (t) head = `${t.pass}/${t.total} tests passing, ${t.fails} still failing`;
           // Classify each mismatch by SIDE using what the code actually defines — so we never blame
           // the test for a method the code simply never wrote (measured live: it did exactly that).
           const mm = apiMismatches(rawOut, await this.implModel());
@@ -8423,18 +9590,18 @@ What ${t} checks (${d.shown} of ${d.total} tests listed; read_file the file for 
             gaps.slice(0, 6).map((g) => `• ${g.file}: ${g.name}() ${g.why}`).join("\n");
         } catch {}
       }
-      const detail = warnings.slice(0, 5).map((w) => "• " + w).join("\n");
       // STRONG1: the first real failures (exact expected/received text) and where the kept drafts are
       try {
         const fh = this._verdict && !this._verdict.ok && this._finalTestOut ? failuresBlock(this._finalTestOut, FAIL_HEAD_MAX) : "";
         if (fh) apiNote += "\n\n" + fh.trim();
         if (this._savedDrafts?.length) apiNote += `\n\nDrafts kept before a restore (a retry can start from them): ${this._savedDrafts.join(", ")}`;
       } catch {}
-      emit({ type: "answer", text: `${head}${detail ? "\n" + detail : ""}${apiNote}\n\n(This is the verified result. Any earlier "all passed / done" message was the model's own claim and was NOT confirmed.)`, honest: true });
+      emit({ type: "answer", source: "verdict", text: verdictText(v0, { head, extra: apiNote, tail: `(This is the verified result. Any earlier "all passed / done" message was the model's own claim and was NOT confirmed.)` }), honest: true });
     }
     // RESULTS ✓ OUTCOME — close the reverse loop: measure the ACTUAL final state against
     // the outcome we committed to at the start. Runs only on a clean finish (an honest
     // ⚠ already told the truth when failing) so we don't double-report.
+    const warnBefore = warnings.length;
     if (this.outcome && !stillFailing && !this.stopped) {
       try {
         // DETERMINISTIC GROUND TRUTH FIRST: if the task named a specific function/class to add
@@ -8567,19 +9734,37 @@ What ${t} checks (${d.shown} of ${d.total} tests listed; read_file the file for 
           // untouched locked spec) and nothing downstream could ever contradict it — the run shipped
           // as `done`/`files:[]` with no warning at all. Push it into warnings + emit an honest
           // answer so the final result is never rosier than what this check just found.
+          // VERDICT1 (replay of 152 saved runs: this model judge said "not met" 14 times and was wrong 13 times, often as a bare "NOT MET"):
+          // its view is a note in the answer, never a block. The plain checks above stay facts.
           if (verdict && verdict.met === false) {
-            const detail = verdict.verdict.replace(/^\s*(NOT\s+)?MET\b[:.\-]?\s*/i, "").slice(0, 300);
-            warnings.push(`outcome not met: ${detail}`);
-            emit({ type: "answer", text: `⚠ Not fully complete — the outcome check found the committed outcome was not actually reached.\n• ${detail}\n\n(This is the verified result. Any earlier "done"/"APPROVED" message did not confirm the actual requested change landed.)`, honest: true });
+            const detail = cutText(verdict.verdict.replace(/^\s*(NOT\s+)?MET\b[:.\-]?\s*/i, "").trim() || "(no reason given)", 300);
+            emit({ type: "log", text: `outcome check (a model's opinion, not a block): not met: ${detail}` });
+            evd.push({ kind: "opinion", text: `the outcome judge (a model) thinks the outcome is not reached: ${detail}` });
           }
         }
       } catch {}
     }
     try { this.mcp?.stop(); } catch {} // release external MCP server processes
-    // STRONG1 #1: status "not-done" (server.mjs maps it to the run status "error") whenever the red gate says so.
+    // VERDICT1: the plain outcome checks above are facts ("outcome not met", "spec contradiction"); "unverified" is missing evidence.
+    for (const w of warnings.slice(warnBefore)) {
+      if (/^outcome not met:.*(no files|nothing was kept|kept in the final state)/i.test(w)) evd.push({ kind: "hard", text: w });
+      else if (/^(outcome not met|spec contradiction):/.test(w)) evd.push({ kind: "plain", text: w });
+      else if (/^unverified:/.test(w)) evd.push({ kind: "absence", text: w });
+    }
     const vd = this._verdict;
+    if (this.stopped) evd.push({ kind: "hard", text: "the run was stopped before the end" });
+    if (!stillFailing && !this.stopped && !evd.some((e) => FACT_KINDS.has(e.kind) || e.kind === "own")) {
+      const wantN = testsExpected(task);
+      if (wantN > 0 && (!vd || vd.ok)) { const p = await this._bugfixProof([...this.files].filter((f) => isTestFile(f)), emit); if (p) evd.push(p); }
+    }
+    const v = decideVerdict(evd);
+    emit({ type: "log", text: `verdict: ${v.level} (${v.facts.length} fact(s), ${v.guesses.length} own-test signal(s), ${v.soft.length} weak signal(s), ${v.proof.length ? "proof" : "no proof"}, ${v.notes.length} opinion note(s))` });
+    // a clean finish used to end with the model's own summary only; now the user always gets the measured answer, with what to check
+    if (v.status === "done" && !this.stopped) emit({ type: "answer", source: "verdict", text: verdictText(v, { changed: [...this.files], check: checkHintFor(task, "run the changed code the way the task describes and compare the result with the task text") }) });
     if (this._bestNote && !warnings.includes(this._bestNote)) warnings.push(this._bestNote); // GATE1: the final status says a best state was restored
-    emit({ type: "done", files: [...this.files], warnings, suggestion, ...(vd ? { status: vd.status, outcome: vd.code, verdict: vd.text } : {}) });
+    // STRONG1 #1 + VERDICT1: the status comes from the verdict; a red gate keeps its own code ("tests-red") for the UI and the harness
+    const outcome = v.status === "not-done" && vd && !vd.ok ? vd.code : v.outcome;
+    emit({ type: "done", files: [...this.files], warnings, suggestion, status: v.status, outcome, level: v.level, verdict: vd && !vd.ok ? vd.text : cutText([...v.facts, ...v.guesses, ...v.soft, ...v.proof].map((e) => e.text)[0] || v.level, 300) });
   }
 
   // Constrained-decoding recovery: Eta produced a tool call with missing/invalid
@@ -8625,13 +9810,34 @@ What ${t} checks (${d.shown} of ${d.total} tests listed; read_file the file for 
   }
 
   // Two-phase file write: tool call = path only; content = separate RAW generation.
+  // U6 (2026-12-03): "file changed since you read it". The engine remembers a fingerprint of each file the model last read or
+  // wrote. If the text on disk is different at the next write, the user (or another program) edited it meanwhile. A full rewrite
+  // would erase that edit, so write_file is refused ONCE (the model must read again); a copy of the user's version is always kept
+  // in .eta/user-edits/. edit_file is surgical and works on the current disk text, so it only keeps the copy.
+  _noteSeen(rel, text) { if (!rel || typeof text !== "string") return; (this._seen ||= new Map()).set(rel, crypto.createHash("sha1").update(text).digest("hex")); }
+  async _userEditCheck(rel, onDisk, refuse) {
+    try {
+      const seen = this._seen?.get(rel);
+      if (!rel || seen === undefined || onDisk === null) return null;
+      if (crypto.createHash("sha1").update(onDisk).digest("hex") === seen) return null;
+      const keep = path.join(".eta", "user-edits", rel.replace(/[\\/:]/g, "__") + "." + new Date().toISOString().replace(/[:.]/g, "-"));
+      try { await fs.mkdir(path.dirname(abs(this.root, keep)), { recursive: true }); await fs.writeFile(abs(this.root, keep), onDisk, "utf8"); } catch {}
+      this._seen.set(rel, crypto.createHash("sha1").update(onDisk).digest("hex")); // the change is now known; ask only once
+      if (!refuse) return null;
+      return `NOT WRITTEN: ${rel} was changed on disk after you last read it (by the user or another program). A full rewrite would erase that change. A copy of their version is saved at ${keep.split(path.sep).join("/")}. Call read_file on ${rel} now, keep their change, then try again (edit_file is safer for a small fix).`;
+    } catch { return null; }
+  }
   async writeFile(args, msgs, emit, ctx, hint) {
     const rel = (() => { try { return cleanRel(args?.path, this.root); } catch { return ""; } })();
     let old = null; try { if (rel) old = await fs.readFile(abs(this.root, rel), "utf8"); } catch {}
+    const _stale = await Agent.prototype._userEditCheck.call(this, rel, old, true);
+    if (_stale) return _stale;
     let r;
     try { r = await this._writeFile(args, msgs, emit, ctx, hint); }
     catch (e) { r = `Error in write_file: ${e?.message || e}`; }
-    return await Agent.prototype._landGate.call(this, rel, old, r, emit);
+    r = await Agent.prototype._landGate.call(this, rel, old, r, emit);
+    try { if (rel) Agent.prototype._noteSeen.call(this, rel, await fs.readFile(abs(this.root, rel), "utf8")); } catch {}
+    return r;
   }
   // GATE1: the write gate on what write_file / edit_file finally LEFT on disk (after all their own guards, salvages and re-attaches).
   // A rejected landing goes back to the text from before the tool call, and the model gets the reason instead of a success message.
@@ -8701,7 +9907,7 @@ What ${t} checks (${d.shown} of ${d.total} tests listed; read_file the file for 
       let raw = "", fin = "";
       if (attempt === 0) {
         // LIVE generation: stream the writer's output as "gen" deltas so the user
-        // watches the code being written in the chat (Claude Code-style).
+        // watches the code being written in the chat.
         try {
           let buf = "", last = Date.now();
           const sr = await chatStream(writerMsgs(writerUser), (d) => {
@@ -8987,9 +10193,12 @@ What ${t} checks (${d.shown} of ${d.total} tests listed; read_file the file for 
   async editFile(args, msgs, emit, ctx, hint) {
     const rel = (() => { try { return cleanRel(args?.path, this.root); } catch { return ""; } })();
     let old = null; try { if (rel) old = await fs.readFile(abs(this.root, rel), "utf8"); } catch {}
+    await Agent.prototype._userEditCheck.call(this, rel, old, false); // U6: keep a copy of a user edit; the surgical edit itself still applies
     // prototype calls: older tests call editFile on a plain object that has only some agent fields
     const r = await Agent.prototype._editFile.call(this, args, msgs, emit, ctx, hint);
-    return await Agent.prototype._landGate.call(this, rel, old, r, emit); // GATE1
+    const out = await Agent.prototype._landGate.call(this, rel, old, r, emit); // GATE1
+    try { if (rel) Agent.prototype._noteSeen.call(this, rel, await fs.readFile(abs(this.root, rel), "utf8")); } catch {}
+    return out;
   }
   async _editFile(args, msgs, emit, ctx, hint) {
     const rel = cleanRel(args.path, this.root); const full = abs(this.root, rel);
@@ -9020,7 +10229,7 @@ ${cutText(this._editIntent, 500)}
       blocks = parseSearchReplace(stripFences(raw));
     }
     let content = old, applied = 0; const errs = [];
-    for (const b of blocks) { const r = applyOneEdit(content, b.old, b.neu); if (r.ok) { content = r.text; applied++; } else errs.push(r.reason); }
+    for (const b of blocks) { const r = applyOneEdit(content, b.old, b.neu); if (r.ok) { content = r.text; applied++; if (r.fuzzy) emit({ type: "log", text: `edit-fuzzy: typo-tolerant match applied in ${rel} (score ${Number(r.score || 0).toFixed(2)})` }); } else errs.push(r.reason); }
     if (!applied) {
       // SALVAGE instead of demanding a retry: this model cannot emit the marker format (0/4 live)
       // but its reply IS a complete corrected file. Verified deterministically (keeps every
@@ -9190,7 +10399,7 @@ ${cutText(this._editIntent, 500)}
 
   // CLOUD FALLBACK (optional, last resort): there is only ONE local model — we NEVER
   // escalate to a second local model. If (and only if) the user configured a cloud
-  // model (Claude/Gemini/ChatGPT), we may hand the still-failing implementation to it
+  // model (a cloud model), we may hand the still-failing implementation to it
   // once. Users with no cloud budget stay 100% local; the strong agent + micro-steps
   // are what make the local model finish.
   async escalateFix(testCmd, emit) {
@@ -10913,6 +12122,10 @@ ${cutText(this._editIntent, 500)}
     const verdict = (await this.eta.ask(
       `You committed to this OUTCOME at the start:\n${this.outcome}\n\nHere is the ACTUAL final state now:\n${String(finalState).slice(0, 1500)}\n\nIs every part of the outcome literally TRUE now? Reply on line 1 with exactly MET or NOT MET, then on line 2 one short sentence naming what (if anything) is still missing.`,
       this.memModel, 200) || "").trim();
+    // W10 (final run 2026-12-08, tasks 04 and 11): the helper gave an EMPTY reply (a thinking model can spend all 200 tokens before it writes a word),
+    // and an empty reply counted as "NOT MET": both runs passed the hidden check but told the user "not complete" with no reason at all.
+    // No clear MET or NOT MET on line 1 is no judgment: say so and let the real checks (tests, rule tests, plain-code outcome checks) decide.
+    if (!/^(NOT\s+)?MET\b/i.test(verdict)) { emit({ type: "log", text: `outcome check: the helper model gave no clear answer${verdict ? ` ("${cutText(verdict, 80)}")` : " (an empty reply)"}, so it is not counted either way` }); return null; }
     const met = /^MET\b/i.test(verdict);
     emit({ type: "narration", text: (met ? "✅ Results match the outcome: " : "⚠ Results fall short of the outcome: ") + verdict.replace(/^\s*(NOT\s+)?MET\b[:.\-]?\s*/i, "").slice(0, 300), track: "grounding" });
     return { met, verdict };
@@ -11127,7 +12340,7 @@ for t,err in (res.failures+res.errors):
   // only the top-ranked relevant files. Small + RELEVANT context = what a weak model
   // needs. (ask_codebase adds ranked local search on top.)
   // Pick the EXPLORE HELPER model: a small, fast, bundled instruct model does the tiny
-  // per-file "is this relevant?" judgments (like Claude Code running Explore on Haiku).
+  // per-file "is this relevant?" judgments (a small model for an explore step).
   // Falls back to the main model if the small one isn't installed, and to the main model
   // for cloud providers (where /api/tags doesn't apply).
   // The tiny helper ALWAYS comes from a small dedicated model, never from the main provider:
@@ -12237,6 +13450,22 @@ STILL MISSING (the first pass did not create ${miss.length > 1 ? "these" : "this
   // Topic 4 — run the hooks registered for a lifecycle point. Returns { blocked, reason }.
   // Deterministic: each hook is a plain shell command (no LLM). Built-in safety runs first.
   async runHooks(when, ctx = {}, emit = () => {}) {
+    // U8 (2026-12-03): the user's own deny / allow list (.eta/commands.json). deny is always honoured (it can only make things stricter);
+    // allow is honoured only in a folder the user trusted (a cloned repo must not be able to switch Eta's checks off). allow skips the
+    // heuristic checks below for that one exact command; the hard floor (DANGEROUS_CMD) still applies.
+    let _userAllowed = false;
+    if (when === "before" && ctx.tool === "run_command") {
+      try {
+        const raw = await fs.readFile(path.join(this.root, ".eta", "commands.json"), "utf8");
+        const rule = userCommandRule(String(ctx.args?.command || ""), JSON.parse(raw));
+        if (rule && rule.verdict === "deny") {
+          emit({ type: "agent", role: "critic" });
+          emit({ type: "narration", text: `🛑 Your own rule blocked a command ("${rule.pattern}"): ${cutText(String(ctx.args.command), 80)}`, track: "grounding" });
+          return { blocked: true, reason: `the user's own command rule "${rule.pattern}" (in .eta/commands.json) forbids this command ("${cutText(String(ctx.args.command), 80)}"). Do NOT run it or a variant of it. Tell the user what you would have done instead.` };
+        }
+        if (rule && rule.verdict === "allow" && this.trusted) _userAllowed = true;
+      } catch {}
+    }
     // Built-in safety hook (ON by default): block destructive shell commands before they run.
     if (when === "before" && ctx.tool === "run_command" && DANGEROUS_CMD.test(String(ctx.args?.command || ""))) {
       emit({ type: "agent", role: "critic" });
@@ -12245,8 +13474,8 @@ STILL MISSING (the first pass did not create ${miss.length > 1 ? "these" : "this
     }
     // STRONG2 B5: the same built-in hook, extended (watchdog.mjs destructiveCommand): git reset --hard, git clean -f, del /s,
     // rmdir /s, format, DROP TABLE, curl | sh, and writes or deletes outside the project folder. The task text can allow one by naming it.
-    if (when === "before" && ctx.tool === "run_command") {
-      let why = ""; try { why = destructiveCommand(String(ctx.args?.command || ""), { root: this.root, task: this.task }); } catch { why = ""; }
+    if (when === "before" && ctx.tool === "run_command" && !_userAllowed) {
+      let why = ""; try { why = destructiveCommand(String(ctx.args?.command || ""), { root: this.root, task: this.task }) || shellRisk(String(ctx.args?.command || ""), { root: this.root, task: this.task }); } catch { why = ""; }
       if (why) {
         this.watch?.note("destructive-cmd", cutText(`${why}: ${ctx.args.command}`, 160));
         emit({ type: "agent", role: "critic" });
@@ -12304,7 +13533,7 @@ STILL MISSING (the first pass did not create ${miss.length > 1 ? "these" : "this
   // passing-count (not failure-count) is what stops an ImportError from masquerading as "better".
   _goodness(out) {
     const s = String(out);
-    if (/cannot import|ImportError|ModuleNotFoundError|No module named|_FailedTest|SyntaxError|error during collection|errors during collection/i.test(s)) return -1;
+    if (LOAD_FAIL_RE.test(s)) return -1;
     const t = summarizeTests(s);
     if (t && t.total === 0 && !t.ok) return -1; // the code does not even compile
     if (t) return t.pass;
@@ -12319,7 +13548,7 @@ STILL MISSING (the first pass did not create ${miss.length > 1 ? "these" : "this
   // — it only ever tracks tests that are actually broken, independent of how many were added.
   _failCount(out) {
     const s = String(out);
-    if (/cannot import|ImportError|ModuleNotFoundError|No module named|_FailedTest|SyntaxError|error during collection|errors during collection/i.test(s)) return Infinity;
+    if (LOAD_FAIL_RE.test(s)) return Infinity;
     const t = summarizeTests(s);
     if (t && t.total === 0 && !t.ok) return Infinity; // GATE1: the suite could not run at all = worst, same as _goodness's -1
     return t ? t.fails : 0;
@@ -12900,7 +14129,7 @@ STILL MISSING (the first pass did not create ${miss.length > 1 ? "these" : "this
         if (this._cmdBlocked) {
           this._cmdBlocked = false; // blocked call: touch neither debt nor streak
         } else {
-          this.cmdLog.push({ command: tc.args.command, result: String(r).slice(0, 800) });
+          this.cmdLog.push({ command: tc.args.command, result: String(r).slice(0, 800), tail: String(r).length > 800 ? String(r).slice(-1500) : "" }); // CRASH1: the end of a long output keeps the traceback
           // tool-missing failures (pytest not installed, unknown command) are NOT debt —
           // re-running them can never succeed; the error text already redirects the model
           if (/COMMAND FAILED/.test(String(r)) && !envMissing(String(r)) && !isExpectedFailure(this._curStepText, String(r), tc.args.command)) {
@@ -13010,6 +14239,9 @@ STILL MISSING (the first pass did not create ${miss.length > 1 ? "these" : "this
       // SPEED1 #1 (b2: the same spec file was read 3 times): when the file reads exactly the same as the copy that is STILL in this
       // conversation (same message, untouched by compaction), do not add a second copy; point to the first and push for the next move.
       let _readDup = false;
+      if (tc.name === "read_file" && !/^(Error|Could not)/.test(String(r))) { // U6: remember what the model saw
+        for (const _p of (Array.isArray(tc.args?.path) ? tc.args.path : [tc.args?.path])) { if (typeof _p !== "string") continue; try { const _rr = cleanRel(_p, this.root); Agent.prototype._noteSeen.call(this, _rr, await fs.readFile(abs(this.root, _rr), "utf8")); } catch {} }
+      }
       if (tc.name === "read_file" && typeof tc.args?.path === "string" && !/[,;]|\s\s/.test(tc.args.path) && !/^(Error|Could not)/.test(String(r))) {
         try {
           const pr = this._readRaw?.get(`${tc.args.path}|${tc.args.start_line ?? ""}|${tc.args.end_line ?? ""}`);

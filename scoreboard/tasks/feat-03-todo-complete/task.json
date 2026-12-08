@@ -1,0 +1,12 @@
+{
+  "id": "feat-03-todo-complete",
+  "title": "Add complete() and list() to TodoList",
+  "category": "add a feature",
+  "language": "javascript",
+  "difficulty": "medium",
+  "prompt": "Extend TodoList in src/todo.mjs. Add complete(id): mark the item done and return it; throw an Error if the id does not exist. Add list(status): status is 'all' (default), 'done' or 'open'; return the matching items in order as a new array; any other status throws an Error. Keep add() and remove() working.",
+  "files": [
+    "src/todo.mjs"
+  ],
+  "check": "check.mjs"
+}

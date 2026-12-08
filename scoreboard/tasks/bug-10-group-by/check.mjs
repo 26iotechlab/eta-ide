@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+const load = (f) => import(pathToFileURL(path.resolve(f)).href);
+const { groupBy } = await load("src/collections.mjs");
+const r = groupBy([1, 2, 3, 4, 5], (n) => (n % 2 ? "odd" : "even"));
+assert.deepEqual(r, { odd: [1, 3, 5], even: [2, 4] });
+const w = groupBy(["apple", "avocado", "bean"], (s) => s[0]);
+assert.deepEqual(w, { a: ["apple", "avocado"], b: ["bean"] });
+const t = groupBy(["x", "y"], () => "constructor");
+const d = Object.getOwnPropertyDescriptor(t, "constructor");
+assert.ok(d && Array.isArray(d.value) && d.value.length === 2);
+assert.deepEqual(groupBy([], (x) => x), {});

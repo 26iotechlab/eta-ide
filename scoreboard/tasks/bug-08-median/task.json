@@ -1,0 +1,12 @@
+{
+  "id": "bug-08-median",
+  "title": "Median is wrong for even lists",
+  "category": "bug fix",
+  "language": "python",
+  "difficulty": "easy",
+  "prompt": "median() in stats.py returns the wrong value when the list has an even number of items (it should be the average of the two middle values). An empty list must raise ValueError. The input list must not be changed. Fix it.",
+  "files": [
+    "stats.py"
+  ],
+  "check": "check.py"
+}

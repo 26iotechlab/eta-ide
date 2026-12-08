@@ -1,0 +1,13 @@
+{
+  "id": "refactor-03-promises",
+  "title": "Turn callbacks into a Promise",
+  "category": "small refactor",
+  "language": "javascript",
+  "difficulty": "medium",
+  "prompt": "loadUsers(cb) in src/users.mjs uses nested callbacks. Refactor it to return a Promise (async function) with no callback argument: it resolves with the array of users in the same order as the ids in users.json, and rejects if any file cannot be read. Do not change src/fake-fs.mjs. No variable named cb may remain in users.mjs.",
+  "files": [
+    "src/fake-fs.mjs",
+    "src/users.mjs"
+  ],
+  "check": "check.mjs"
+}

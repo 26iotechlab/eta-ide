@@ -1,0 +1,307 @@
+FAIL ./phone-number.spec.js
+  Phone Number
+    Cleanup user-entered phone numbers
+      √ cleans the number (2 ms)
+      √ cleans numbers with dots
+      √ cleans numbers with multiple spaces
+      × invalid when 9 digits (17 ms)
+      × invalid when 11 digits does not start with a 1
+      × valid when 11 digits and starting with 1
+      × valid when 11 digits and starting with 1 even with punctuation
+      × invalid when more than 11 digits
+      × invalid with letters (1 ms)
+      × invalid with punctuations (1 ms)
+      × invalid if area code starts with 0
+      × invalid if area code starts with 1
+      × invalid if exchange code starts with 0
+      × invalid if exchange code starts with 1
+      × invalid if area code starts with 0 on valid 11-digit number
+      × invalid if area code starts with 1 on valid 11-digit number
+      × invalid if exchange code starts with 0 on valid 11-digit number
+      × invalid if exchange code starts with 1 on valid 11-digit number
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid when 9 digits
+
+    expect(received).toThrow(expected)
+
+    Expected message: "Incorrect number of digits"
+    Received message: "wrong length"
+
+          1 | export const clean = (s) => {
+          2 |   const d = s.replace(/\D/g, '');
+        > 3 |   if (d.length < 10) throw new Error('wrong length');
+            |                            ^
+          4 |   return d.length === 11 ? Number(d.slice(1)) : d;
+          5 | };
+          6 |
+
+      at clean (phone-number.js:3:28)
+      at phone-number.spec.js:18:25
+      at Object.<anonymous> (../../../node_modules/expect/build/toThrowMatchers.js:74:11)
+      at Object.throwingMatcher [as toThrow] (../../../node_modules/expect/build/index.js:320:21)
+      at Object.toThrow (phone-number.spec.js:18:40)
+      at Object.toThrow (phone-number.spec.js:18:40)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid when 11 digits does not start with a 1
+
+    expect(received).toThrow(expected)
+
+    Expected message: "11 digits must start with 1"
+
+    Received function did not throw
+
+      22 |
+      23 |     test('invalid when 11 digits does not start with a 1', () => {
+    > 24 |       expect(() => clean('22234567890')).toThrow(
+         |                                          ^
+      25 |         new Error('11 digits must start with 1'),
+      26 |       );
+      27 |     });
+
+      at Object.toThrow (phone-number.spec.js:24:42)
+
+  ● Phone Number › Cleanup user-entered phone numbers › valid when 11 digits and starting with 1
+
+    expect(received).toEqual(expected) // deep equality
+
+    Expected: "2234567890"
+    Received: 2234567890
+
+      28 |
+      29 |     test('valid when 11 digits and starting with 1', () => {
+    > 30 |       expect(clean('12234567890')).toEqual('2234567890');
+         |                                    ^
+      31 |     });
+      32 |
+      33 |     test('valid when 11 digits and starting with 1 even with punctuation', () => {
+
+      at Object.toEqual (phone-number.spec.js:30:36)
+
+  ● Phone Number › Cleanup user-entered phone numbers › valid when 11 digits and starting with 1 even with punctuation
+
+    expect(received).toEqual(expected) // deep equality
+
+    Expected: "2234567890"
+    Received: 2234567890
+
+      32 |
+      33 |     test('valid when 11 digits and starting with 1 even with punctuation', () => {
+    > 34 |       expect(clean('+1 (223) 456-7890')).toEqual('2234567890');
+         |                                          ^
+      35 |     });
+      36 |
+      37 |     test('invalid when more than 11 digits', () => {
+
+      at Object.toEqual (phone-number.spec.js:34:42)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid when more than 11 digits
+
+    expect(received).toThrow(expected)
+
+    Expected message: "More than 11 digits"
+
+    Received function did not throw
+
+      36 |
+      37 |     test('invalid when more than 11 digits', () => {
+    > 38 |       expect(() => clean('321234567890')).toThrow(
+         |                                           ^
+      39 |         new Error('More than 11 digits'),
+      40 |       );
+      41 |     });
+
+      at Object.toThrow (phone-number.spec.js:38:43)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid with letters
+
+    expect(received).toThrow(expected)
+
+    Expected message: "Letters not permitted"
+    Received message: "wrong length"
+
+          1 | export const clean = (s) => {
+          2 |   const d = s.replace(/\D/g, '');
+        > 3 |   if (d.length < 10) throw new Error('wrong length');
+            |                            ^
+          4 |   return d.length === 11 ? Number(d.slice(1)) : d;
+          5 | };
+          6 |
+
+      at clean (phone-number.js:3:28)
+      at phone-number.spec.js:44:25
+      at Object.<anonymous> (../../../node_modules/expect/build/toThrowMatchers.js:74:11)
+      at Object.throwingMatcher [as toThrow] (../../../node_modules/expect/build/index.js:320:21)
+      at Object.toThrow (phone-number.spec.js:44:43)
+      at Object.toThrow (phone-number.spec.js:44:43)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid with punctuations
+
+    expect(received).toThrow(expected)
+
+    Expected message: "Punctuations not permitted"
+    Received message: "wrong length"
+
+          1 | export const clean = (s) => {
+          2 |   const d = s.replace(/\D/g, '');
+        > 3 |   if (d.length < 10) throw new Error('wrong length');
+            |                            ^
+          4 |   return d.length === 11 ? Number(d.slice(1)) : d;
+          5 | };
+          6 |
+
+      at clean (phone-number.js:3:28)
+      at phone-number.spec.js:50:25
+      at Object.<anonymous> (../../../node_modules/expect/build/toThrowMatchers.js:74:11)
+      at Object.throwingMatcher [as toThrow] (../../../node_modules/expect/build/index.js:320:21)
+      at Object.toThrow (phone-number.spec.js:50:43)
+      at Object.toThrow (phone-number.spec.js:50:43)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid if area code starts with 0
+
+    expect(received).toThrow(expected)
+
+    Expected message: "Area code cannot start with zero"
+
+    Received function did not throw
+
+      54 |
+      55 |     test('invalid if area code starts with 0', () => {
+    > 56 |       expect(() => clean('(023) 456-7890')).toThrow(
+         |                                             ^
+      57 |         new Error('Area code cannot start with zero'),
+      58 |       );
+      59 |     });
+
+      at Object.toThrow (phone-number.spec.js:56:45)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid if area code starts with 1
+
+    expect(received).toThrow(expected)
+
+    Expected message: "Area code cannot start with one"
+
+    Received function did not throw
+
+      60 |
+      61 |     test('invalid if area code starts with 1', () => {
+    > 62 |       expect(() => clean('(123) 456-7890')).toThrow(
+         |                                             ^
+      63 |         new Error('Area code cannot start with one'),
+      64 |       );
+      65 |     });
+
+      at Object.toThrow (phone-number.spec.js:62:45)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid if exchange code starts with 0
+
+    expect(received).toThrow(expected)
+
+    Expected message: "Exchange code cannot start with zero"
+
+    Received function did not throw
+
+      66 |
+      67 |     test('invalid if exchange code starts with 0', () => {
+    > 68 |       expect(() => clean('(223) 056-7890')).toThrow(
+         |                                             ^
+      69 |         new Error('Exchange code cannot start with zero'),
+      70 |       );
+      71 |     });
+
+      at Object.toThrow (phone-number.spec.js:68:45)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid if exchange code starts with 1
+
+    expect(received).toThrow(expected)
+
+    Expected message: "Exchange code cannot start with one"
+
+    Received function did not throw
+
+      72 |
+      73 |     test('invalid if exchange code starts with 1', () => {
+    > 74 |       expect(() => clean('(223) 156-7890')).toThrow(
+         |                                             ^
+      75 |         new Error('Exchange code cannot start with one'),
+      76 |       );
+      77 |     });
+
+      at Object.toThrow (phone-number.spec.js:74:45)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid if area code starts with 0 on valid 11-digit number
+
+    expect(received).toThrow(expected)
+
+    Expected message: "Area code cannot start with zero"
+
+    Received function did not throw
+
+      78 |
+      79 |     test('invalid if area code starts with 0 on valid 11-digit number', () => {
+    > 80 |       expect(() => clean('1 (023) 456-7890')).toThrow(
+         |                                               ^
+      81 |         new Error('Area code cannot start with zero'),
+      82 |       );
+      83 |     });
+
+      at Object.toThrow (phone-number.spec.js:80:47)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid if area code starts with 1 on valid 11-digit number
+
+    expect(received).toThrow(expected)
+
+    Expected message: "Area code cannot start with one"
+
+    Received function did not throw
+
+      84 |
+      85 |     test('invalid if area code starts with 1 on valid 11-digit number', () => {
+    > 86 |       expect(() => clean('1 (123) 456-7890')).toThrow(
+         |                                               ^
+      87 |         new Error('Area code cannot start with one'),
+      88 |       );
+      89 |     });
+
+      at Object.toThrow (phone-number.spec.js:86:47)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid if exchange code starts with 0 on valid 11-digit number
+
+    expect(received).toThrow(expected)
+
+    Expected message: "Exchange code cannot start with zero"
+
+    Received function did not throw
+
+      90 |
+      91 |     test('invalid if exchange code starts with 0 on valid 11-digit number', () => {
+    > 92 |       expect(() => clean('1 (223) 056-7890')).toThrow(
+         |                                               ^
+      93 |         new Error('Exchange code cannot start with zero'),
+      94 |       );
+      95 |     });
+
+      at Object.toThrow (phone-number.spec.js:92:47)
+
+  ● Phone Number › Cleanup user-entered phone numbers › invalid if exchange code starts with 1 on valid 11-digit number
+
+    expect(received).toThrow(expected)
+
+    Expected message: "Exchange code cannot start with one"
+
+    Received function did not throw
+
+       96 |
+       97 |     test('invalid if exchange code starts with 1 on valid 11-digit number', () => {
+    >  98 |       expect(() => clean('1 (223) 156-7890')).toThrow(
+          |                                               ^
+       99 |         new Error('Exchange code cannot start with one'),
+      100 |       );
+      101 |     });
+
+      at Object.toThrow (phone-number.spec.js:98:47)
+
+Test Suites: 1 failed, 1 total
+Tests:       15 failed, 3 passed, 18 total
+Snapshots:   0 total
+Time:        0.782 s
+Ran all test suites matching /.\\*/i.

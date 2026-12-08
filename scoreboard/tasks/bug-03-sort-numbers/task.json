@@ -1,0 +1,12 @@
+{
+  "id": "bug-03-sort-numbers",
+  "title": "Number sort is wrong and changes the input",
+  "category": "bug fix",
+  "language": "javascript",
+  "difficulty": "easy",
+  "prompt": "sortNumbers() in src/sorting.mjs should return the numbers sorted from small to large, and it must not change the array that was passed in. Right now [10, 9, 1] is sorted wrongly and the input is changed. Fix it.",
+  "files": [
+    "src/sorting.mjs"
+  ],
+  "check": "check.mjs"
+}

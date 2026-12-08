@@ -105,9 +105,37 @@ await host.wake(true);
 ok(await wait(() => host.s.verdict === "tooslow"), "2 tok/s is called too slow");
 ok(host.s.suggest && host.s.suggest.id === "t0", "suggests the next smaller model that fits");
 
+console.log("== memory plan: opt-in override (ETA_COLI_RAM_GB) ==");
+{ const cm = await import("./colibri.mjs"); const sv = process.env.ETA_COLI_RAM_GB;
+  const hw8 = { gpu: { vendor: "nvidia", name: "Test card", vramGB: 12 }, ramGB: 8.3 };
+  try {
+    delete process.env.ETA_COLI_RAM_GB;
+    const base = cm.colibriPlan(hw8);
+    ok(base.ram === 6 && base.cap === 32 && base.vulkan === true && base.ctx === 16384 && base.kvSlots === 1 && base.route === true && cm.colibriRamOverride() === null, "memory plan: switch not set = the plan from the TOTAL memory, unchanged (8.3 GB gives 6 GB and 32 experts per layer)");
+    ok(cm.colibriPlan({ ramGB: 16 }).ram === 14 && cm.colibriPlan({ ramGB: 16 }).cap === 64 && cm.colibriPlan({}).ram === 6, "memory plan: other PC sizes unchanged (16 GB gives 14 GB, no memory info counts as 8 GB)");
+    process.env.ETA_COLI_RAM_GB = "4"; const p4 = cm.colibriPlan(hw8);
+    ok(p4.ram === 4 && p4.cap === base.cap && p4.vulkan === base.vulkan && p4.ctx === base.ctx && p4.kvSlots === base.kvSlots && p4.route === base.route && p4.gpuAny === base.gpuAny, "memory plan: ETA_COLI_RAM_GB=4 changes only the memory, nothing else");
+    process.env.ETA_COLI_RAM_GB = "auto"; const pa = cm.colibriPlan(hw8);
+    ok(pa.ram === 0 && cm.colibriArgs("m", 1, pa).join(" ").includes("--ram 0 "), "memory plan: 'auto' hands the choice to the engine (--ram 0)");
+    process.env.ETA_COLI_RAM_GB = "0"; ok(cm.colibriPlan(hw8).ram === 0, "memory plan: 0 means auto too");
+    process.env.ETA_COLI_RAM_GB = "99"; ok(cm.colibriPlan(hw8).ram === 8, "memory plan: more than the PC has is cut to the memory of the PC");
+    for (const bad of ["abc", "-2", "2", "1.5", " ", "NaN"]) { process.env.ETA_COLI_RAM_GB = bad; ok(cm.colibriPlan(hw8).ram === 6 && cm.colibriRamOverride() === null, "memory plan: a bad value is ignored: " + JSON.stringify(bad)); }
+  } finally { if (sv === undefined) delete process.env.ETA_COLI_RAM_GB; else process.env.ETA_COLI_RAM_GB = sv; }
+}
+
 console.log("== stop / remove ==");
 host.stop(); ok(host.s.status === "stopped" && !host.handle, "stop works");
 await host.remove("t1"); ok(!fs.existsSync(path.join(process.env.ETA_MODELS_DIR, "t1")), "remove deletes the files");
+// 2026-12-07 run 4: the engine starting with the graphics card NOT holding the experts must be noticed and told to the user.
+{ const cm = await import("./colibri.mjs");
+  const bad = "[VK] vkAllocateMemory failed: -2\n[VK] expert batch: scratch of 4.2 MiB failed, the tier stops\n[VK] tier qwen36: no expert batch on this device (shaders?), the experts stay on the CPU\n";
+  ok(/graphics card is not holding/.test(cm.engineTierNote(bad)) && /3 to 4 tokens per second/.test(cm.engineTierNote(bad)), "engineTierNote: the run 4 failure text gives a plain warning with the measured speed");
+  ok(cm.engineTierNote("[VK] tier qwen36: on, NVIDIA GeForce RTX 3060, budget 8.87 GiB = 6851 experts of 1.3 MiB\n[VK] tier qwen36: warm start") === "", "engineTierNote: a working tier gives no warning");
+  ok(cm.engineTierNote("") === "" && cm.engineTierNote(undefined) === "", "engineTierNote: empty text gives no warning");
+  ok(cm.engineTierNote("[VK] tier qwen36: no expert batch on this devi") === "", "engineTierNote: a half line gives no warning (launchColibri keeps a rolling window, so the whole line is seen later)");
+  for (const [f, want] of [["D:/eta-ide/dev-scratch/reality/runs/20261207-083616/engine.log", true], ["D:/eta-ide/reports/coli-cleanpc-20261114.log", false]]) {
+    if (fs.existsSync(f)) { const txt = fs.readFileSync(f, "utf8"); ok(!!cm.engineTierNote(txt) === want, "engineTierNote on the real log " + path.basename(f) + ": " + (want ? "warns" : "no warning")); } }
+}
 host.shutdown(); hf.close(); fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\n========== ${pass} passed, ${fail} failed ==========`);
 process.exit(fail ? 1 : 0);

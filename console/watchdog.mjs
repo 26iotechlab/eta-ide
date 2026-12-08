@@ -616,8 +616,6 @@ const DESTRUCTIVE = [
   [/\bgit\s+reset\s+--hard\b/i, "git reset --hard (throws away uncommitted work)"],
   [/\bgit\s+clean\s+-[a-z]*f/i, "git clean -f (deletes untracked files)"],
   [/\bgit\s+checkout\s+(?:--\s+)?\.(?:\s|$)|\bgit\s+restore\s+(?:--\S+\s+)*\.(?:\s|$)/i, "git checkout/restore . (throws away all changes)"],
-  [/\bdel\s+(?:\/[a-z]\s+)*\/s\b|\berase\s+(?:\/[a-z]\s+)*\/s\b/i, "del /s (deletes a whole folder tree)"],
-  [/\b(?:rmdir|rd)\s+(?:\/[a-z]\s+)*\/s\b/i, "rmdir /s (deletes a whole folder tree)"],
   [/(?:^|[;&|(]\s*)format(?:\.com)?\s+\S/i, "format (wipes a disk)"],
   [/\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\b|\bTRUNCATE\s+TABLE\b/i, "DROP/TRUNCATE (deletes database data)"],
   [/\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^|\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|iex|Invoke-Expression|python\d?|node|perl|ruby)\b/i, "downloads a script and runs it (curl | sh)"],
@@ -661,6 +659,149 @@ export function destructiveCommand(command, opts = {}) {
       const targets = DEST_ONLY.test(cmd) ? rest.slice(-1) : rest;
       for (const t of targets) if (outsideRoot(t, opts.root) && !task.includes(t)) return `${cmd} touches a path outside the project folder (${t})`;
     }
+  } catch {}
+  return "";
+}
+
+// 18b. SHELL RISK (U4, 2026-12-03). The block list above matches text. This one READS the command like a shell does: it splits it into
+// parts (respecting quotes), looks inside bash -c / cmd /c / powershell -Command / eval / $( ) / backticks, and judges what each part
+// would delete or send. A delete whose target is a variable or a substitution ("rm -rf $DIR/") is refused, because an empty variable
+// turns it into "rm -rf /". Own design, written from behaviour notes (Zed, OpenCode and Continue parse commands the same way). "" = allowed.
+const SHELLS = /^(?:bash|sh|zsh|dash|ksh|fish)$/i;
+const PREFIXES = /^(?:sudo|doas|env|nohup|time|command|exec|nice|builtin|stdbuf|setsid|ionice)$/i;
+const NET_TOOLS = /\b(?:curl|wget|scp|rsync|nc(?:at)?|ftp|sftp|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)\b/i;
+const SECRET_PATH = /(?:\.ssh\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.aws[\\/]|\.kube[\\/]config|\.npmrc|\.netrc|\.git-credentials|\.pem\b|\.pfx\b|\.p12\b|\bcredentials(?:\.json)?\b|\.env(?![.\w-]*(?:example|sample|template)))/i;
+const VAR_LED = /^(?:\$\{?[A-Za-z_]|\$\(|`|%[A-Za-z_][^%]*%|\$env:|~)/i;
+const SUBST = /\$\(|`|<\(/;
+function shSegments(c) {
+  const segs = []; let toks = [], buf = "", had = false, hadS = false, plain = false, q = null, depth = 0, prev = null;
+  const endTok = () => { if (had) toks.push({ t: buf, sq: hadS && !plain }); buf = ""; had = false; hadS = false; plain = false; };
+  const endSeg = (op) => { endTok(); if (toks.length) segs.push({ toks, pipeFrom: prev }); prev = op === "|" && toks.length ? toks : null; toks = []; };
+  for (let i = 0; i < c.length; i++) {
+    const ch = c[i], two = c.slice(i, i + 2);
+    if (q) {
+      if (ch === q) { q = null; continue; }
+      if (q === '"' && two === "$(") { depth++; buf += two; i++; plain = true; continue; }
+      buf += ch; if (q === '"') plain = true; continue;
+    }
+    if (depth > 0) { buf += ch; if (ch === "(") depth++; else if (ch === ")") depth--; plain = true; had = true; continue; }
+    if (ch === "'") { q = "'"; had = true; hadS = true; continue; }
+    if (ch === '"') { q = '"'; had = true; plain = true; continue; }
+    if (two === "$(" || two === "<(" || two === ">(") { depth = 1; buf += two; i++; had = true; plain = true; continue; }
+    if (ch === "`") { const j = c.indexOf("`", i + 1); const e = j < 0 ? c.length : j; buf += c.slice(i, e + 1); i = e; had = true; plain = true; continue; }
+    if (/\s/.test(ch)) { if (ch === "\n") endSeg(";"); else endTok(); continue; }
+    if (ch === ";") { endSeg(";"); continue; }
+    if (two === "&&" || two === "||") { endSeg(two); i++; continue; }
+    if (ch === "|") { if (c[i + 1] === "&") i++; endSeg("|"); continue; }
+    if (ch === "&" && c[i - 1] !== ">" && c[i - 1] !== "<" && c[i + 1] !== ">") { endSeg("&"); continue; }
+    buf += ch; had = true; plain = true;
+  }
+  endSeg(";"); return segs;
+}
+function baseCmd(t) { return String(t || "").replace(/^.*[\\/]/, "").replace(/\.(?:exe|cmd|bat)$/i, ""); }
+function targetVerdict(tok, root) {
+  const s = String(tok.t || "").trim();
+  if (!tok.sq && (VAR_LED.test(s) || SUBST.test(s))) return `its target (${s.slice(0, 40)}) is a variable or substitution that could be empty or point anywhere`;
+  if (s === "*" || s === "./*" || s === ".\\*" || s === "." || s === "./" || s === ".\\") return "it would delete the whole project folder";
+  if (!root) return "";
+  try {
+    const abs = path.resolve(root, s), rel = path.relative(path.resolve(root), abs);
+    if (rel === "") return "it would delete the whole project folder";
+    if (rel.startsWith("..") || path.isAbsolute(rel)) return `its target (${s.slice(0, 40)}) is outside the project folder`;
+  } catch {}
+  return "";
+}
+const PIPE_TEXT = /^(?:echo|printf|base64|curl|wget|openssl|iwr|irm|xxd)$/;
+function segRisk(toks, pipeFrom, root, depth) {
+  toks = toks.slice();
+  while (toks.length) {
+    const b = baseCmd(toks[0].t);
+    if (/^\w+=/.test(toks[0].t)) { toks.shift(); continue; }
+    if (PREFIXES.test(b)) { toks.shift(); while (toks.length && (/^-/.test(toks[0].t) || /^\w+=/.test(toks[0].t))) { const f = toks.shift().t; if (/^-[ug]$/.test(f)) toks.shift(); } continue; }
+    break;
+  }
+  if (!toks.length) return "";
+  const cmd = baseCmd(toks[0].t).toLowerCase(), args = toks.slice(1), argt = args.map((a) => a.t);
+  const flagsOf = (a) => a.filter((x) => /^-/.test(x.t) && !x.sq).map((x) => x.t);
+  const pipedText = () => pipeFrom && !argt.some((a) => !/^-/.test(a)) && PIPE_TEXT.test(baseCmd(pipeFrom[0].t).toLowerCase());
+  if (SHELLS.test(cmd)) {
+    const ci = argt.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
+    if (ci >= 0 && args[ci + 1]) {
+      const script = args[ci + 1].t;
+      if (/\$\(\s*(?:curl|wget|iwr|irm)\b|<\(\s*(?:curl|wget)\b|`\s*(?:curl|wget)\b/i.test(script)) return "runs code it downloads";
+      return shellRisk(script, { root, _depth: depth + 1 });
+    }
+    if (args.some((a) => /^<\(/.test(a.t)) && NET_TOOLS.test(argt.join(" "))) return "runs code it downloads";
+    if (pipedText()) return "runs text that was piped in (not a script file)";
+    return "";
+  }
+  if (cmd === "cmd") { const i = argt.findIndex((a) => /^\/[ck]$/i.test(a)); return i >= 0 ? shellRisk(argt.slice(i + 1).join(" "), { root, _depth: depth + 1 }) : ""; }
+  if (cmd === "powershell" || cmd === "pwsh") {
+    if (argt.some((a) => /^-e(?:nc(?:odedcommand)?)?$/i.test(a))) return "an encoded PowerShell command cannot be checked";
+    const i = argt.findIndex((a) => /^-c(?:ommand)?$/i.test(a));
+    if (i < 0 && pipedText()) return "runs text that was piped in (not a script file)";
+    return i >= 0 ? shellRisk(argt.slice(i + 1).join(" "), { root, _depth: depth + 1 }) : "";
+  }
+  if (cmd === "eval") { const t = argt.join(" "); return SUBST.test(t) ? "eval of a substituted command" : shellRisk(t, { root, _depth: depth + 1 }); }
+  if (/^(?:python\d*|py|node|perl|ruby)$/.test(cmd)) {
+    if (pipedText()) return "runs text that was piped in (not a script file)";
+    const ci = argt.findIndex((a) => /^-[ceE]$/.test(a));
+    if (ci >= 0 && args[ci + 1]) for (const m of args[ci + 1].t.matchAll(/(["'])((?:(?!\1)[^\\]|\\.)*)\1/g)) if (/\s/.test(m[2])) { const r = shellRisk(m[2], { root, _depth: depth + 1 }); if (r) return r; }
+    return "";
+  }
+  if (/^(?:iex|invoke-expression)$/.test(cmd) && pipeFrom) return "runs text that was piped in";
+  if (cmd === "xargs") { const k = argt.findIndex((a) => /^(?:rm|rmdir|del|rd|remove-item)$/i.test(baseCmd(a))); return k >= 0 && argt.slice(k + 1).some((a) => /^-[a-zA-Z]*[rR]|^--recursive$/.test(a)) ? "xargs rm -r deletes paths that are not visible in the command" : ""; }
+  const isPsRm = /^(?:remove-item|ri)$/.test(cmd);
+  if (isPsRm || /^(?:rm|rmdir|rd|del|erase)$/.test(cmd)) {
+    if (argt.includes("--no-preserve-root")) return "--no-preserve-root removes the safety stop on deleting /";
+    const fl = flagsOf(args), winSlash = /^(?:rmdir|rd|del|erase)$/.test(cmd), slashS = args.some((a) => /^\/s$/i.test(a.t));
+    const rec = slashS || fl.some((f) => /^--recursive$/i.test(f) || /^-r(?:e(?:c(?:u(?:r(?:s(?:e)?)?)?)?)?)?$/i.test(f) || (!isPsRm && /^-[a-zA-Z]*[rR][a-zA-Z]*$/.test(f)));
+    if (!rec) return "";
+    const targets = args.filter((a) => a.sq || (!/^-/.test(a.t) && !(winSlash && /^\/[a-z]$/i.test(a.t))));
+    for (const t of targets) { const v = targetVerdict(t, root); if (v) return `recursive delete refused: ${v}`; }
+    return "";
+  }
+  if (cmd === "find") {
+    const del = argt.includes("-delete") || argt.some((a, i) => /^-exec/.test(a) && /^(?:rm|rmdir)$/i.test(baseCmd(argt[i + 1])));
+    if (!del) return "";
+    for (const a of args) { if (/^[-(!]/.test(a.t)) break; const v = targetVerdict(a, root); if (v && !/whole project folder/.test(v)) return `find -delete refused: ${v}`; }
+    return "";
+  }
+  if (cmd === "chmod" || cmd === "chown" || cmd === "chgrp") {
+    if (!flagsOf(args).some((f) => /^-[a-zA-Z]*R|^--recursive$/.test(f))) return "";
+    for (const t of args.filter((a) => !/^-/.test(a.t)).slice(1)) { const v = targetVerdict(t, root); if (v) return `recursive ${cmd} refused: ${v}`; }
+    return "";
+  }
+  if (/^mkfs/.test(cmd) || cmd === "diskpart" || cmd === "bcdedit" || /^(?:halt|poweroff)$/.test(cmd)) return `${cmd} changes or wipes the machine`;
+  if (cmd === "cipher" && argt.some((a) => /^\/w/i.test(a))) return "cipher /w wipes free disk space";
+  if (cmd === "reg" && /^delete$/i.test(argt[0] || "") && /HK(?:LM|CU|CR|U|EY_)/i.test(argt.join(" "))) return "reg delete changes the Windows registry";
+  if (cmd === "takeown" && argt.some((a) => /^\/r$/i.test(a))) { const fi = argt.findIndex((a) => /^\/f$/i.test(a)); const t = fi >= 0 ? args[fi + 1] : null; if (!t || targetVerdict(t, root)) return "takeown /r outside the project folder"; }
+  if (cmd === "dd" && argt.some((a) => /^of=(?:\/dev\/|\\\\\.\\)/i.test(a))) return "dd writes straight to a disk device";
+  if (cmd === "killall" || cmd === "pkill") return `${cmd} stops programs by name and could stop other running software`;
+  if (cmd === "taskkill" && argt.some((a) => /^\/im$/i.test(a))) return "taskkill /im stops programs by name and could stop other running software";
+  if (cmd === "kill" && argt.some((a) => /^-1$/.test(a))) return "kill -1 signals every process";
+  if (cmd === "git") {
+    const sub = argt.find((a) => !/^-/.test(a)) || "", rest = argt.slice(argt.indexOf(sub) + 1);
+    if (sub === "push") {
+      if (rest.some((a) => a === "--force" || a === "--mirror" || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(a))) return "git push --force can overwrite shared history";
+      if (rest.some((a) => /^\+\S/.test(a) || /^:\S/.test(a))) return "git push with +ref or :ref overwrites or deletes remote branches";
+    }
+    if (sub === "branch" && rest.some((a) => /^-D$|^--delete$/.test(a)) && rest.some((a) => /^(?:main|master|develop|trunk)$/.test(a))) return "deleting the main branch";
+    if (sub === "filter-branch" || (sub === "reflog" && rest.includes("expire"))) return `git ${sub} rewrites history`;
+  }
+  return "";
+}
+export function shellRisk(command, opts = {}) {
+  try {
+    const depth = opts._depth || 0; if (depth > 3) return "";
+    const c = String(command || ""), root = opts.root, task = String(opts.task || "");
+    if (!c.trim()) return "";
+    if (task && task.includes(c.trim())) return "";
+    if (/:\(\)\s*\{\s*:\s*\|\s*:/.test(c)) return "fork bomb";
+    if (/(?:^|[^0-9&>])>>?\s*(?:\/dev\/(?:sd|hd|nvme|disk|mmcblk)|\\\\\.\\PhysicalDrive)/i.test(c)) return "writes straight to a disk device";
+    if (SECRET_PATH.test(c) && NET_TOOLS.test(c)) return "may send a secret file (key, token, .env) over the network";
+    for (const m of c.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) { const r = shellRisk(m[1] ?? m[2], { root, task, _depth: depth + 1 }); if (r) return r; }
+    for (const seg of shSegments(c)) { const r = segRisk(seg.toks, seg.pipeFrom, root, depth); if (r) return r; }
   } catch {}
   return "";
 }
@@ -839,4 +980,47 @@ export function cutOffProblem(rel, prev, next) {
     if (b.depth > 0) return `the new text ends with ${b.depth} bracket(s) still open (the reply was cut off before the end)`;
     return "";
   } catch { return ""; }
+}
+
+// 20. USER COMMAND RULES (U8, 2026-12-03). The user's own list in <project>/.eta/commands.json:
+//   { "deny": ["git push", "npm publish", "docker *"], "allow": ["rmdir /s /q ..\other"] }
+// A pattern is words; "*" matches any one word; a pattern matches when a command (or a command inside bash -c, cmd /c,
+// powershell -Command, $( ) or backticks) STARTS with those words. deny always wins and cannot be switched off by the task text.
+// allow only works for a WHOLE command that is exactly one plain command (no && ; | or substitutions): it skips Eta's heuristic
+// risk checks for that command, never the hard built-in floor. Returns { verdict: "deny"|"allow", pattern } or null.
+const WRAP_WORDS = new Set(["sudo", "env", "time", "nohup", "command", "call"]);
+function ruleTokens(toks) {
+  let a = toks.map((x) => String(x.t ?? x)); 
+  while (a.length > 1 && WRAP_WORDS.has(baseCmd(a[0]).toLowerCase())) a = a.slice(1);
+  if (a.length) a[0] = baseCmd(a[0]);
+  return a;
+}
+function collectSegs(command, depth, out) {
+  if (depth > 3) return;
+  const c = String(command || "");
+  for (const m of c.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) collectSegs(m[1] ?? m[2], depth + 1, out);
+  for (const seg of shSegments(c)) {
+    const a = ruleTokens(seg.toks); out.push(a);
+    const b = a[0] ? a[0].toLowerCase() : "";
+    if (/^(?:bash|sh|zsh|dash|ksh|fish|cmd|powershell|pwsh)$/.test(b)) {
+      const i = a.findIndex((x, k) => k > 0 && /^(?:-c|-command|-encodedcommand|\/c|\/k)$/i.test(x));
+      if (i > 0 && a[i + 1]) collectSegs(a.slice(i + 1).join(" "), depth + 1, out);
+    }
+  }
+}
+function ruleMatches(pat, words) {
+  const p = String(pat || "").trim().split(/\s+/).filter(Boolean); if (!p.length || words.length < p.length) return false;
+  return p.every((w, i) => w === "*" || w.toLowerCase() === String(words[i]).toLowerCase());
+}
+export function userCommandRule(command, rules) {
+  try {
+    if (!rules || typeof rules !== "object") return null;
+    const deny = Array.isArray(rules.deny) ? rules.deny : [], allow = Array.isArray(rules.allow) ? rules.allow : [];
+    if (!deny.length && !allow.length) return null;
+    const segs = []; collectSegs(command, 0, segs);
+    for (const s of segs) for (const p of deny) if (ruleMatches(p, s)) return { verdict: "deny", pattern: String(p) };
+    const plain = !/[;&|`]|\$\(|<\(|\n/.test(String(command || ""));
+    if (plain && segs.length === 1) for (const p of allow) if (ruleMatches(p, segs[0]) && String(p).trim().split(/\s+/).length >= segs[0].length) return { verdict: "allow", pattern: String(p) };
+  } catch {}
+  return null;
 }

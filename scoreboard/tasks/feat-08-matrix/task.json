@@ -1,0 +1,12 @@
+{
+  "id": "feat-08-matrix",
+  "title": "Add transpose and multiply to Matrix",
+  "category": "add a feature",
+  "language": "python",
+  "difficulty": "medium",
+  "prompt": "Extend the Matrix class in matrix.py. Add transpose() and multiply(other); both return a new Matrix and do not change the originals. multiply must raise ValueError when the shapes do not fit (columns of the left matrix must equal rows of the right one). Keep add() and shape() working.",
+  "files": [
+    "matrix.py"
+  ],
+  "check": "check.py"
+}

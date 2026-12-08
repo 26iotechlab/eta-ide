@@ -1,0 +1,12 @@
+{
+  "id": "tests-04-validators",
+  "title": "Write tests for the validators",
+  "category": "write tests",
+  "language": "python",
+  "difficulty": "easy",
+  "prompt": "validators.py has is_email and is_strong_password. Do NOT change it. Write good unittest tests in tests/test_validators.py (run with: python -m unittest discover -s tests). Test both good and bad inputs, including borders (a password of exactly 8 characters, missing upper case, missing digit, two '@' signs, a one-letter domain ending). The tests will be run against deliberately broken copies of the code, so they must be strict enough to catch small bugs.",
+  "files": [
+    "validators.py"
+  ],
+  "check": "check.mjs"
+}

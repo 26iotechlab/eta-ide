@@ -325,7 +325,7 @@ export class Host {
       if (typeof saved === "boolean") plan.vulkan = saved;
       else if (plan.gpuAny) plan.vulkan = await this._pickColibriDevice(c, mdir, plan, m);
       const h = await launchColibri(c, mdir, PORT, plan, (s) => this.log?.(s), 300000);
-      this.handle = h; this.apiModel = h.apiModel || ""; this.fails = 0; this.set({ status: "ready", message: "Ready.", restarts: this.s.restarts });
+      this.handle = h; this.apiModel = h.apiModel || ""; this.fails = 0; this.set({ status: "ready", message: "Ready.", restarts: this.s.restarts, engineNote: (h.tierNote && h.tierNote()) || "" });
       // The packed copy started and answered the health check: only now remove the downloaded GGUF (frees ~16 GB).
       if (mdir === pdir) await this._dropDownloadedGguf(m);
       if (!isRestart && !this.speed?.[m.id]) this._speedTest(m).catch(() => {});

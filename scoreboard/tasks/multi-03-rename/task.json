@@ -1,0 +1,15 @@
+{
+  "id": "multi-03-rename",
+  "title": "Rename a function in every file",
+  "category": "multi-file change",
+  "language": "javascript",
+  "difficulty": "easy",
+  "prompt": "Rename the function calcTotal to computeTotal everywhere: its definition in src/cart.mjs, every import and use in the other source files, and the mention in docs/notes.md. Behaviour must not change, and the old name calcTotal must not appear anywhere any more.",
+  "files": [
+    "src/cart.mjs",
+    "src/invoice.mjs",
+    "src/report.mjs",
+    "docs/notes.md"
+  ],
+  "check": "check.mjs"
+}

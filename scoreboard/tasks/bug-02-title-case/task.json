@@ -1,0 +1,12 @@
+{
+  "id": "bug-02-title-case",
+  "title": "Title case only fixes the first word",
+  "category": "bug fix",
+  "language": "javascript",
+  "difficulty": "easy",
+  "prompt": "titleCase() in src/text.mjs should make every word start with a capital letter and the rest lower case, for example 'hello big WORLD' becomes 'Hello Big World'. Right now it only changes the first word. Fix it.",
+  "files": [
+    "src/text.mjs"
+  ],
+  "check": "check.mjs"
+}

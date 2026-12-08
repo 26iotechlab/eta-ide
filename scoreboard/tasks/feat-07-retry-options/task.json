@@ -1,0 +1,12 @@
+{
+  "id": "feat-07-retry-options",
+  "title": "Add backoff and callbacks to retry",
+  "category": "add a feature",
+  "language": "javascript",
+  "difficulty": "hard",
+  "prompt": "retry(fn, retries) in src/retry.mjs calls fn(attempt) up to retries+1 times. Keep the number form working, and also accept an options object { retries = 3, delayMs = 0, factor = 2, onRetry, shouldRetry }. Before retry number k (k starts at 1) wait delayMs * factor^(k-1) milliseconds. Call onRetry(error, k) just before each retry. If shouldRetry(error) returns false, stop at once and throw that error. When all tries fail, throw the last error.",
+  "files": [
+    "src/retry.mjs"
+  ],
+  "check": "check.mjs"
+}

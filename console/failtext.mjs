@@ -305,6 +305,26 @@ export function countFailing(out) {
   } catch { return null; }
 }
 
+// AUDIT 2026-12-07: the runner ran NO test at all. "0 tests ran" is not a pass: nothing was checked.
+// Proven: a root test_a.py with a failing pytest-style test, run with "python -m unittest discover", printed "Ran 0 tests ... OK" and exit 0.
+export function noTestsRan(out) {
+  try {
+    const s = stripAnsi(out);
+    if (/^Ran 0 tests? in /m.test(s)) return true; // unittest
+    if (/\bno tests ran\b/i.test(s) || /\bcollected 0 items\b/.test(s)) return true; // pytest
+    if (/^[ \t]*(?:ℹ|#)[ \t]+tests[ \t]+0\b/m.test(s)) return true; // node --test (spec and TAP)
+    if (/^No tests found, exiting with code/m.test(s)) return true; // jest
+    if (/^\s*0 passing\b/m.test(s) && !/^\s*\d+ failing\b/m.test(s)) return true; // mocha
+    if (/No test is available in|No test matches the given testcase filter/.test(s)) return true; // dotnet
+    if (/No tests were found!!!/.test(s)) return true; // ctest
+    if (/^Tests run: 0, Failures: 0/m.test(s) && !/^Tests run: [1-9]/m.test(s)) return true; // maven surefire
+    if (/\[no test files\]/.test(s) && !/^(?:ok|FAIL|---)\s/m.test(s)) return true; // go: no package has a test
+    const cr = [...s.matchAll(/^test result: \w+\. (\d+) passed; (\d+) failed/gm)];
+    if (cr.length && cr.every((m) => m[1] === "0" && m[2] === "0")) return true; // cargo
+    return false;
+  } catch { return false; }
+}
+
 // The block that goes at the TOP of a repair prompt. "" when there is nothing to show.
 export function failuresBlock(out, max = 2) {
   try {

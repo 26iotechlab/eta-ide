@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+const load = (f) => import(pathToFileURL(path.resolve(f)).href);
+const { formatPrice } = await load("src/price.mjs");
+assert.equal(formatPrice(1250), "$12.50");
+assert.equal(formatPrice(1250, "EUR"), "€12.50");
+assert.equal(formatPrice(5, "GBP"), "£0.05");
+assert.equal(formatPrice(-1999, "EUR"), "-€19.99");
+assert.equal(formatPrice(100, "USD"), "$1.00");
+assert.throws(() => formatPrice(1, "XXX"), Error);

@@ -95,7 +95,10 @@ export function buildProofCard(info = {}) {
     : uniq.length ? { local: false, left: uniq, text: "Something left this PC: " + uniq.join("; ") + "." }
     : { local: true, left: [], text: "Nothing left this PC." };
 
-  return { runId: info.id ?? null, status: info.status || null, tests, files, undo, privacy };
+  // (5) U7 (2026-12-03): what is still open. The run's own end-of-run warnings, in plain words, so the user sees "what is left" on the same card.
+  const warns = [...new Set(((done && done.warnings) || []).map((w) => String(w).trim()).filter(Boolean))];
+  const open = { items: warns.slice(0, 8), text: warns.length ? "Still open: " + warns.slice(0, 3).join("; ") + (warns.length > 3 ? " (+" + (warns.length - 3) + " more)" : "") + "." : "Nothing left open." };
+  return { runId: info.id ?? null, status: info.status || null, tests, files, open, undo, privacy };
 }
 
 // proofCard(run): gather what a server run recorded, then build the card (used by GET /api/proof). Line counts come
