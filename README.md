@@ -27,13 +27,13 @@ Most AI coding tools write code and hope it works. Eta is built around one rule:
 has been checked.**
 
 - **Verified work.** Eta checks syntax, runs your project's tests, opens web pages in a real browser to look for
-  errors, and goes back to fix a failing command before it finishes. Anything it could not fix is reported plainly,
-  never hidden behind a "done".
-- **Safe by design.** A strict terminal policy blocks dangerous commands, asks you before risky ones, and keeps the
-  agent inside your project folder. By default Eta also asks before it edits a file or runs a command; tick
+  errors, and goes back to fix a failing command before it finishes. Anything it could not fix is reported plainly in
+  the final answer.
+- **Safe by design.** Terminal rules block known dangerous commands, ask you before risky ones, and keep the agent's
+  commands inside your project folder. By default Eta also asks before it edits a file or runs a command; tick
   **Edit automatically** in the Agent panel if you want it to work without asking.
-- **Private by default.** Run models on your own computer. No telemetry. Your code only leaves your machine if you
-  choose a cloud model.
+- **Private by default.** Run models on your own computer. No telemetry. Your code only goes to a model provider if
+  you choose a cloud model. Web searches by the agent are shown to you (see [Privacy](#privacy)).
 - **Your model, your choice.** Local models or any provider, switched in one place.
 
 ## Features
@@ -54,15 +54,16 @@ has been checked.**
 ### Verification
 
 - Syntax checks on every file the agent writes.
-- Your project's own test suite, run before and after the change, so the agent never breaks what already worked.
+- Your project's own test suite, run before and after the change, so the agent sees when it breaks something that
+  worked before.
 - A real browser opens the web pages the agent builds and reports console errors and broken elements.
 - A guard against made-up package names before anything is installed.
 - Every run ends with an honest summary: what was done, what was checked, and what is still open.
 
 ### Terminal you can trust
 
-- **Blocked:** wiping disks, system and registry changes, turning off security, downloading and running scripts,
-  reading passwords or keys, and anything outside your project folder.
+- **Blocked:** known commands for wiping disks, system and registry changes, turning off security, downloading and
+  running scripts, reading passwords or keys, and working outside your project folder.
 - **Needs your approval:** pushing code, publishing packages, deleting folders, installs for the whole computer, and
   stopping other programs.
 - **Runs smoothly:** commands that would wait for typing are switched to their non-interactive form; dev servers run in
@@ -81,7 +82,8 @@ has been checked.**
 ### Knowledge and research
 
 - **Code search** across your workspace that answers with the exact file and line, fully on your computer.
-- **Web search and deep research** through the sources you choose, with a shared cache and polite limits per site.
+- **Web search and deep research** (DuckDuckGo, Stack Overflow and Wikipedia by default, or sources you choose), with a
+  cache on your computer and polite limits per site.
 - Reads Word and Excel files, and understands images and screenshots (with a model that can see images).
 - **MCP support** to connect external tools and data sources.
 
@@ -90,7 +92,6 @@ has been checked.**
 - **Live token meter:** tokens read and written, the speed, and how full the model's memory window is.
 - **@-mentions:** type `@` in the message box to attach a file or folder of your project (`@src/app.js`).
 - **Edit selected code (Ctrl+Alt+K):** describe the change, look at it as a diff, then apply or discard it.
-- **Tab completion** (off by default, turn it on in settings): grey suggestions while you type. It pauses while the agent works.
 - The agent also sees the file you have open, your cursor line and the errors your editor shows.
 - **Update notice** in the panel when a new version is released. Nothing installs by itself.
 - Clean black-and-white theme, designed for long sessions.
@@ -99,9 +100,9 @@ has been checked.**
 
 ## Results
 
-With an open-source model on a normal home PC, the Eta agent solved **about 65 % of small coding tasks (hidden tests) where the earlier version solved 20 %**, and **68 % against 50 % for the same model used alone** (34 of 50 task runs against 25 of 50). Details, tables and honest limits: [BENCHMARKS.md](BENCHMARKS.md).
+With an open-source model on a home PC (RTX 3060 graphics card), the Eta agent solved **about 65 % of small coding tasks (hidden tests) where the earlier version solved 20 %**, and **68 % against 50 % for the same model used alone** (34 of 50 task runs against 25 of 50). Details, tables and honest limits: [BENCHMARKS.md](BENCHMARKS.md).
 
-**1.2.0 against the previous version: about 20 % more tasks solved** (24 of 33 runs against 20 of 33 on the same 11 tasks, 73 % against 61 %; the model alone: 45 %), fewer false "Done" answers, and about 6 times faster with a browser open. 1.2.0 adds honest final answers ("Done (proven)", "Done, but NOT proven", "Probably not complete", "Not complete"). On 11 tasks from Eta's own test set (same PC, 2026-12-08) it passed 7 of 11; after the last fixes the three failed tasks it was retested on passed 6 of 6 runs with no false "Done". With a browser open, the local engine now keeps the graphics card working: 14.4 instead of about 2 tokens per second. See [RELEASE-NOTES-1.2.0.md](RELEASE-NOTES-1.2.0.md).
+**1.2.0 against the previous version: about 20 % more tasks solved** (24 of 33 runs against 20 of 33 on the same 11 tasks, 73 % against 61 %; the model alone: 45 %), fewer false "Done" answers, and about 6 times faster with a browser open. 1.2.0 adds honest final answers ("Done (proven)", "Done, but NOT proven", "Probably not complete", "Not complete"). In one full run on 11 tasks from Eta's own test set (same PC, 2026-12-08) it passed 7 of 11. After the last fixes, 3 of the failed tasks were run again twice each: 6 of 6 runs passed, with no false "Done". With a browser open, the local engine now keeps the graphics card working: 14.4 instead of 1.9 to 2.7 tokens per second. Measured on one PC only. See [RELEASE-NOTES-1.2.0.md](RELEASE-NOTES-1.2.0.md).
 
 ## Models
 
@@ -126,15 +127,18 @@ The installer is not code-signed yet. If Windows shows "Windows protected your P
 **Linux:** download the `.deb` (Ubuntu, Debian, Mint) or the `.tar.gz` from the
 [Linux release](https://github.com/26iotechlab/eta-ide/releases/tag/v1.2.0-linux) and install it with
 `sudo apt install ./eta-ide_1.2.0_amd64.deb`. Needs Ubuntu 22.04 or newer (glibc 2.35) and `python3`. See
-[its release notes](RELEASE-NOTES-1.2.0-linux.md) for what was tested and what was not.
+[its release notes](RELEASE-NOTES-1.2.0-linux.md) for what was tested.
 
 ## Privacy
 
 - No telemetry and no usage tracking.
-- With a local model, your code and prompts never leave your computer.
+- With a local model, your code and prompts are not sent to any model provider.
 - With a cloud model, the agent's prompts go to that provider under their terms.
+- The agent can search the web. Then only its search words and the pages it opens go to those sites (DuckDuckGo,
+  Stack Overflow and Wikipedia by default). Every search is shown in the Agent panel.
+- Models are downloaded from Hugging Face when you first choose them.
 - Once a day Eta checks this page for a newer version. It sends a plain request and no personal data. Turn it off
-  with `"updateCheck": false` in `%USERPROFILE%\.eta-ide\config.json`.
+  with `"updateCheck": false` in `.eta-ide/config.json` in your home folder (`%USERPROFILE%` on Windows, `~` on Linux).
 
 ## Build from source
 
@@ -157,13 +161,14 @@ Eta IDE includes open-source components under their own licences; see [NOTICE](N
 `console/acp.mjs` lets editors that speak the Agent Client Protocol (ACP, https://agentclientprotocol.com) use Eta as their agent. It is a small bridge: it talks ACP over stdin and stdout, and it sends the work to an Eta engine that is already running on this PC.
 
 1. Start Eta first (the Eta IDE, or `node server.mjs` in `console`). The bridge looks for the engine at `http://127.0.0.1:8713`. If your engine uses another port, set `ETA_ENGINE_URL`, for example `http://127.0.0.1:8710`.
-2. Zed: add this to `settings.json`:
+2. Zed: add this to `settings.json` (needs Node.js; on Linux with the .deb, the file is
+   `/usr/share/eta-ide/resources/app/extensions/eta-agent/console/acp.mjs`):
 
    ```json
    "agent_servers": {
      "Eta": {
        "command": "node",
-       "args": ["D:/eta-ide/project/console/acp.mjs"],
+       "args": ["C:/Users/<you>/AppData/Local/Programs/Eta IDE/resources/app/extensions/eta-agent/console/acp.mjs"],
        "env": { "ETA_ENGINE_URL": "http://127.0.0.1:8713" }
      }
    }

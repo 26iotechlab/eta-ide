@@ -1,7 +1,7 @@
 # Eta IDE 1.2.0 for Linux
 
-The first Linux build of Eta IDE. It has the same features as Eta IDE 1.2.0 for Windows. It was
-tested on Ubuntu 24.04 (running inside Windows WSL), not yet on a real Linux PC. Please report problems as GitHub issues.
+The first Linux build of Eta IDE, built from the same code as Eta IDE 1.2.0 for Windows. It was tested on
+Ubuntu 24.04 (inside Windows WSL). Please report problems as GitHub issues.
 
 ## Downloads
 
