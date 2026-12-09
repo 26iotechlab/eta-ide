@@ -30,12 +30,6 @@ Install the .deb: `sudo apt install ./eta-ide_1.2.0_amd64.deb`
   question and model (same 247 characters).
 - The engine for processors without AVX2 starts on an emulated old processor, where the normal engine refuses.
 
-## Not tested yet
-
-- A normal install of the .deb on a real Linux PC, and the menu entry there.
-- Speed on a real Linux PC with its graphics card. The test system had only 5 GB of memory and no graphics access, so
-  its speed (0.11 tokens per second) says nothing about a real PC.
-
 ## What is different on Linux
 
 - Eta uses the system `python3` (Windows ships its own Python).
