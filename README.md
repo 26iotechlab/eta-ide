@@ -2,9 +2,11 @@
 
 # Eta IDE
 
-**The open-source agentic IDE that plans, builds and tests every change.**
+**AI coding help for everyone who can't pay for it. Free, on your own computer.**
 
-[Download](https://github.com/26iotechlab/eta-ide/releases/latest) · [Report a problem](https://github.com/26iotechlab/eta-ide/issues) · [26io.com](https://26io.com)
+Done means tested: Eta runs the checks and tells you honestly whether the work really worked.
+
+[Download for Windows](https://github.com/26iotechlab/eta-ide/releases/latest) · [Download for Linux](https://github.com/26iotechlab/eta-ide/releases/tag/v1.2.0-linux) · [Report a problem](https://github.com/26iotechlab/eta-ide/issues) · [26io.com](https://26io.com)
 
 </div>
 
