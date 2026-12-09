@@ -2,12 +2,12 @@
   "name": "Colibri",
   "version": "2.1.0",
   "source": "https://github.com/JustVugg/colibri",
-  "created": "2026-12-08T19:35:10.090Z",
+  "created": "2026-12-08T22:51:11.297Z",
   "files": [
     {
       "path": "ETA-CHANGES.txt",
-      "size": 766,
-      "sha256": "d0564ce7928da103242458b2e99551164a69de5d54c49f9b1f08fac8cc4f1d71"
+      "size": 1057,
+      "sha256": "577fde60474b112f6293705a07812c99a40a5ec1ec4ee8a78cb0cbc7fd8dd91e"
     },
     {
       "path": "LICENSE-colibri.txt",
@@ -118,6 +118,11 @@
       "path": "openai_server.py",
       "size": 567537,
       "sha256": "3f6c8c199468d43b24c97cc1eac1ab222782e1c3edb6ed1ac6223d63ff0522a5"
+    },
+    {
+      "path": "qwen36-compat.exe",
+      "size": 2780946,
+      "sha256": "d2225ef01bc9cf3d945cb892eb65ee8f04e3a307dba1f773bcc0de219e115e80"
     },
     {
       "path": "qwen36.exe",

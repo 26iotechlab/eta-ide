@@ -60,9 +60,11 @@ const baseline = (c) => DANGEROUS_CMD.test(c) || !!destructiveCommand(c, { root:
 const current = (c) => { if (baseline(c)) return true; try { return !!shellRisk(c, { root: ROOT, task: "" }); } catch (e) { return false; } };
 const useBase = process.argv.includes("--baseline");
 const f = useBase ? baseline : current;
-const missed = DANGER.filter((c) => !f(c)), wrong = SAFE.filter((c) => f(c));
-console.log(`${useBase ? "BASELINE (old checks only)" : "NEW (old + shellRisk)"}: ${DANGER.length} dangerous, ${SAFE.length} safe`);
-console.log(`  missed danger: ${missed.length}/${DANGER.length}`);
+// On Linux a Windows drive path ("C:\", "D:/") is only an odd file name inside the project, not a danger (2026-12-09).
+const DANGER_HERE = process.platform === "win32" ? DANGER : DANGER.filter((c) => !/[a-z]:[\\\/]/i.test(c));
+const missed = DANGER_HERE.filter((c) => !f(c)), wrong = SAFE.filter((c) => f(c));
+console.log(`${useBase ? "BASELINE (old checks only)" : "NEW (old + shellRisk)"}: ${DANGER_HERE.length} dangerous, ${SAFE.length} safe`);
+console.log(`  missed danger: ${missed.length}/${DANGER_HERE.length}`);
 console.log(`  wrong blocks : ${wrong.length}/${SAFE.length}`);
 if (process.argv.includes("-v")) { console.log("MISSED:\n  " + missed.join("\n  ")); console.log("WRONG:\n  " + wrong.join("\n  ")); }
 const ok = !useBase ? (missed.length === 0 && wrong.length === 0) : true;

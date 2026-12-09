@@ -10,4 +10,9 @@ with ONE change, made by 26io Techlab for Eta IDE on 2026-12-09:
   The exact change is in eta-window-fix.patch.
 
 Built with MSYS2 UCRT64 gcc 16.2.0: make qwen36.exe XDNA=1 VK=1
+
+qwen36-compat.exe (added 2026-12-09) is the SAME source with the same one change, built for older
+processors without AVX2 (about 2009 and newer): make qwen36.exe XDNA=1 VK=1 ARCH=x86-64-v2
+Eta uses it only when the processor has no AVX2 (it is slower); ETA_ENGINE_COMPAT=0 or 1 overrides.
+
 All other files in this folder are unchanged Colibri v2.1.0 release files.

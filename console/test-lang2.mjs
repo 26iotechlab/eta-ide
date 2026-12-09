@@ -132,7 +132,8 @@ console.log("A4. syntax checker per language, picked from the PATH (fake tools; 
   const cpp = await runSyntaxCheck(path.join(d, "a.cpp"), "a.cpp", { pathEnv: PATHV });
   ok(cpp && cpp.ok === true, "fake g++: 'fatal error: foo.h missing' is NOT a syntax verdict (a missing header is not our syntax error)", cpp);
   w(d, "a.rs", "fn x( {\n");
-  ok((await runSyntaxCheck(path.join(d, "a.rs"), "a.rs", { pathEnv: PATHV })) === null, "rustfmt not installed: null");
+  if (pickTool("rustfmt", PATHV)) console.log("  (skip: rustfmt IS installed on this PC, so 'not installed' cannot be checked)"); // 2026-12-09
+  else ok((await runSyntaxCheck(path.join(d, "a.rs"), "a.rs", { pathEnv: PATHV })) === null, "rustfmt not installed: null");
   ok((await runSyntaxCheck(path.join(d, "a.h"), "a.h", { pathEnv: PATHV })) === null, ".h (C or C++?): no guess");
   // gate() itself, with the fake PATH
   const savedPath = process.env.PATH; process.env.PATH = PATHV; if (isWin) process.env.Path = PATHV;
@@ -336,7 +337,7 @@ try {
     fileReply = GOOD;
     const h1 = await ag.runHooks("before", { tool: "run_command", args: { command: "git reset --hard HEAD~1" } }, quiet);
     const h2 = await ag.runHooks("before", { tool: "run_command", args: { command: "python -m pytest -q > out.txt" } }, quiet);
-    const h3 = await ag.runHooks("before", { tool: "run_command", args: { command: "echo hi > ..\\..\\escape.txt" } }, quiet);
+    const h3 = await ag.runHooks("before", { tool: "run_command", args: { command: process.platform === "win32" ? "echo hi > ..\\..\\escape.txt" : "echo hi > ../../escape.txt" } }, quiet);
     ok(h1.blocked && /git reset --hard/.test(h1.reason) && !h2.blocked && h3.blocked && /outside the project folder/.test(h3.reason), "B5: git reset --hard and a write outside the project are blocked; a normal test command is not", { h1, h2, h3 });
     ag.task = "Undo my last commit with git reset --hard HEAD~1";
     const h4 = await ag.runHooks("before", { tool: "run_command", args: { command: "git reset --hard HEAD~1" } }, quiet);

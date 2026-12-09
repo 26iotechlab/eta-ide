@@ -42,15 +42,21 @@ export function checkPin(dir, pin) {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PIN_FILE = path.join(here, "engine-pin.json");
-export const readPin = () => { try { return JSON.parse(fs.readFileSync(PIN_FILE, "utf8")); } catch { return null; } };
+// Linux (2026-12-09): the Linux engine is a different set of files (Linux programs built against Ubuntu 22.04), so it has its own pin.
+export const pinFileFor = (target) => (target === "linux" ? path.join(here, "engine-pin-linux.json") : PIN_FILE);
+export const readPin = (file = PIN_FILE) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const cmd = process.argv[2]; const dir = path.join(here, "engine");
+  // Linux: node engine-pin.mjs write-linux <engine folder> [version]  |  check-linux <engine folder>
+  const linux = /-linux$/.test(process.argv[2] || ""); const cmd = (process.argv[2] || "").replace(/-linux$/, "");
+  const dir = linux ? path.resolve(process.argv[3] || "") : path.join(here, "engine"); const file = pinFileFor(linux ? "linux" : "win32");
+  const ver = linux ? process.argv[4] : process.argv[3];
+  if (linux && !process.argv[3]) { console.log("give the Linux engine folder"); process.exit(2); }
   if (cmd === "write") {
-    const old = readPin();
-    const pin = makePin(dir, { name: "Colibri", version: process.argv[3] || old?.version || "2.1.0", source: "https://github.com/JustVugg/colibri" });
-    fs.writeFileSync(PIN_FILE, JSON.stringify(pin, null, 2) + "\n"); console.log(`pinned ${pin.files.length} files (${pin.name} ${pin.version})`);
+    const old = readPin(file);
+    const pin = makePin(dir, { name: "Colibri", version: ver || old?.version || "2.1.0", source: "https://github.com/JustVugg/colibri" });
+    fs.writeFileSync(file, JSON.stringify(pin, null, 2) + "\n"); console.log(`pinned ${pin.files.length} files (${pin.name} ${pin.version}) in ${path.basename(file)}`);
   } else if (cmd === "check") {
-    const r = checkPin(dir, readPin()); console.log(r.ok ? "engine matches the pin" : "ENGINE DIFFERS FROM THE PIN:\n  " + r.problems.slice(0, 30).join("\n  ")); process.exit(r.ok ? 0 : 1);
-  } else { console.log("usage: node engine-pin.mjs write [version] | check"); process.exit(2); }
+    const r = checkPin(dir, readPin(file)); console.log(r.ok ? "engine matches the pin" : "ENGINE DIFFERS FROM THE PIN:\n  " + r.problems.slice(0, 30).join("\n  ")); process.exit(r.ok ? 0 : 1);
+  } else { console.log("usage: node engine-pin.mjs write [version] | check | write-linux <dir> [version] | check-linux <dir>"); process.exit(2); }
 }

@@ -23,6 +23,24 @@ node installer\make-installer.mjs                   # writes release\EtaIDE-Setu
 `build-eta.mjs` copies the editor base, applies Eta's name, logo, theme and defaults, builds the extension from
 `extension/src`, adds the Eta engine from `console/`, and stops with a clear message if any step does not apply.
 
+## Linux build
+
+Run on Linux (x86-64) with the Linux x64 `.tar.gz` of the same VSCodium version, unpacked. The parts that carry
+programs for one system come from folders you name:
+
+```
+ETA_NODE_MODULES=<console/node_modules from "npm ci" on Linux> \
+ETA_EXTENSION_TOOLS=<extension folder after "npm ci" on Linux> \
+ETA_LANG_OVERRIDE=<folder with the linux-x64 copies of muhammad-sammy.csharp and ms-python.debugpy> \
+ETA_ENGINE_SRC=<Linux engine folder> \
+node build-eta.mjs <unpacked VSCodium for Linux> <output folder>
+```
+
+The Linux engine folder is Colibri v2.1.0's Linux files (`coli`, the Python files, `shaders/`, `tools/`) plus `qwen36`,
+`qwen36-compat` and `colibri` built from the Colibri v2.1.0 source with `console/engine/eta-window-fix.patch`, against
+Ubuntu 22.04's C library (so they start on Ubuntu 22.04 and newer). The build checks it against
+`console/engine-pin-linux.json`. Linux uses the system `python3`; no Python is bundled.
+
 ## Run only the engine
 
 ```

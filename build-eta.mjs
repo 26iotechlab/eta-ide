@@ -16,6 +16,13 @@ const OLD = path.join(ROOT, "dist", "Eta-IDE");      // only used to make the la
 const RCEDIT = process.env.RCEDIT || path.join(ROOT, "ide-patches", "tools", "rcedit-x64.exe");
 const YEAR = new Date().getFullYear();
 const LANG_EXTS = ["detachhead.basedpyright", "golang.go", "llvm-vs-code-extensions.vscode-clangd", "ms-python.debugpy", "muhammad-sammy.csharp", "rust-lang.rust-analyzer"];
+// Linux build (2026-12-09). Run on Linux with the Linux VSCodium tar.gz unpacked as the base. Every Windows step stays exactly as it was;
+// the Linux steps take the parts that differ per system from folders given in the environment:
+//   ETA_NODE_MODULES  Linux copy of console/node_modules (npm ci on Linux)        ETA_ENGINE_SRC  Linux engine folder (pinned in console/engine-pin-linux.json)
+//   ETA_LANG_OVERRIDE folder with the Linux copies of the language helpers that carry programs per system (C# and the Python debugger)
+const TARGET = process.env.ETA_TARGET || (process.platform === "win32" ? "win32" : "linux");
+const WIN = TARGET === "win32";
+const PER_SYSTEM_LANG = ["ms-python.debugpy", "muhammad-sammy.csharp"];
 
 const log = (...a) => console.log(...a);
 const fail = (m) => { console.error("\nBUILD STOPPED: " + m); process.exit(1); };
@@ -23,6 +30,10 @@ const rd = (f) => fs.readFileSync(f, "utf8");
 const cp = (a, b, filter) => fs.cpSync(a, b, { recursive: true, filter });
 if (!BASE || !fs.existsSync(path.join(BASE, "resources", "app", "product.json"))) fail("give the unzipped VSCodium folder (it must have resources/app/product.json)");
 if (OUT.startsWith(OLD)) fail("the output must not be the old build folder");
+if (TARGET !== "win32" && TARGET !== "linux") fail("ETA_TARGET must be win32 or linux");
+if (TARGET !== (process.platform === "win32" ? "win32" : "linux")) fail(`a ${TARGET} build must run on ${TARGET} (it starts the bundled programs once to check them)`);
+if (!WIN) for (const [k, what] of [["ETA_NODE_MODULES", "Linux node_modules"], ["ETA_ENGINE_SRC", "Linux engine folder"], ["ETA_LANG_OVERRIDE", "Linux language helpers"]])
+  if (!process.env[k] || !fs.existsSync(process.env[k])) fail(`the Linux build needs ${k} (${what})`);
 
 // ---------- 0. the Eta layer (made once) ----------
 if (!fs.existsSync(LAYER)) {
@@ -43,15 +54,26 @@ log(`base: VSCodium ${base.version}  ->  ${OUT}`);
 if (fs.existsSync(OUT)) fs.rmSync(OUT, { recursive: true, force: true });
 cp(BASE, OUT);
 const A = path.join(OUT, "resources", "app");
+const bin = path.join(OUT, "bin");
+if (WIN) {
 fs.renameSync(path.join(OUT, "VSCodium.exe"), path.join(OUT, "Eta IDE.exe"));
 const vem = path.join(OUT, "VSCodium.VisualElementsManifest.xml");
 fs.writeFileSync(path.join(OUT, "Eta IDE.VisualElementsManifest.xml"), rd(vem).replace(/ShortDisplayName="[^"]*"/, 'ShortDisplayName="Eta IDE"').replace(/BackgroundColor="[^"]*"/, 'BackgroundColor="#000000"')); fs.rmSync(vem);
-const bin = path.join(OUT, "bin");
 fs.writeFileSync(path.join(bin, "eta-ide.cmd"), rd(path.join(bin, "codium.cmd")).replace(/VSCodium\.exe/g, "Eta IDE.exe"));
 fs.writeFileSync(path.join(bin, "eta-ide"), rd(path.join(bin, "codium")).replace(/^APP_NAME=.*$/m, 'APP_NAME="eta-ide"').replace(/^NAME=.*$/m, 'NAME="Eta IDE"').replace(/^SERVERDATAFOLDER=.*$/m, 'SERVERDATAFOLDER=".eta-ide-server-oss"'));
 for (const f of ["codium.cmd", "codium", "codium-tunnel.exe"]) fs.rmSync(path.join(bin, f), { force: true }); // the tunnel tool carries VSCodium's own name inside
 fs.rmSync(path.join(OUT, "policies"), { recursive: true, force: true });
 log("1. base copied, program renamed to Eta IDE.exe");
+} else {
+  // Linux: the program is "eta-ide" (the name in product.json applicationName); bin/eta-ide is the command-line starter.
+  fs.renameSync(path.join(OUT, "codium"), path.join(OUT, "eta-ide"));
+  const sh = rd(path.join(bin, "codium"));
+  if (!sh.includes('ELECTRON="$VSCODE_PATH/codium"')) fail("bin/codium no longer starts $VSCODE_PATH/codium; update build-eta.mjs");
+  fs.writeFileSync(path.join(bin, "eta-ide"), sh.replace('ELECTRON="$VSCODE_PATH/codium"', 'ELECTRON="$VSCODE_PATH/eta-ide"').replace(/'codium'/g, "'eta-ide'")
+    .replace(/\/usr\/share\/codium/g, "/usr/share/eta-ide").replace(/`codium`/g, "`eta-ide`").replace(/VSCodium/g, "Eta IDE"), { mode: 0o755 });
+  for (const f of ["codium", "codium-tunnel"]) fs.rmSync(path.join(bin, f), { force: true });
+  log("1. base copied, program renamed to eta-ide");
+}
 
 // ---------- 2. product.json: Eta identity on the new base ----------
 const ETA = {
@@ -128,20 +150,34 @@ const EXT = path.join(A, "extensions");
 // The extension is built here from its source in extension/ (2026-11-10: before, a built file was copied from the old
 // build, so the published source and the shipped program could drift apart).
 const XS = path.join(ROOT, "extension"), XO = path.join(EXT, "eta-agent");
-if (!fs.existsSync(path.join(XS, "node_modules", "esbuild"))) fail("the extension's build tools are missing: run \"npm ci\" in the extension folder");
+// Linux: esbuild carries a program per system, so ETA_EXTENSION_TOOLS can name a folder with a Linux "npm ci" of extension/ (same lock file).
+const XT = !WIN && process.env.ETA_EXTENSION_TOOLS ? path.resolve(process.env.ETA_EXTENSION_TOOLS) : XS;
+if (!fs.existsSync(path.join(XT, "node_modules", "esbuild"))) fail("the extension's build tools are missing: run \"npm ci\" in the extension folder");
 for (const f of ["package.json", "LICENSE", "NOTICE", "media", "themes"]) cp(path.join(XS, f), path.join(XO, f));
-{ const esb = createRequire(path.join(XS, "package.json"))("esbuild");
+{ const esb = createRequire(path.join(XT, "package.json"))("esbuild");
   esb.buildSync({ entryPoints: [path.join(XS, "src", "extension.ts")], bundle: true, format: "cjs", platform: "node", target: "node18",
     outfile: path.join(XO, "dist", "extension.js"), external: ["vscode", "playwright-core"], minify: true, logLevel: "error" }); }
-for (const e of LANG_EXTS) cp(path.join(LAYER, "lang", e), path.join(EXT, e));
+for (const e of LANG_EXTS) {
+  const lx = !WIN && PER_SYSTEM_LANG.includes(e) ? path.join(process.env.ETA_LANG_OVERRIDE, e) : path.join(LAYER, "lang", e);
+  if (!WIN && !fs.existsSync(path.join(lx, "package.json"))) fail("the Linux copy of the language helper is missing: " + lx);
+  cp(lx, path.join(EXT, e));
+}
 const SKIP = /[\\/](\.hf-cache|\.sys-sandbox|\.test-sandbox|\.eta|\.git)([\\/]|$)|[\\/](test-[^\\/]*|uitest|genimgs|hardimg\d*)\.mjs$|[\\/]drive-kanban\.cjs$|\.log$|\.(bak|before)[^\\/]*$/;
-cp(path.join(ROOT, "console"), path.join(EXT, "eta-agent", "console"), (s) => !SKIP.test(s));
+if (WIN) cp(path.join(ROOT, "console"), path.join(EXT, "eta-agent", "console"), (s) => !SKIP.test(s));
+else { // Linux: the Windows node_modules, engine and Python in console/ are not copied; the Linux copies come from the folders given
+  const CON = path.join(ROOT, "console"), notHere = ["node_modules", "engine", "python"].map((d) => path.join(CON, d));
+  cp(CON, path.join(EXT, "eta-agent", "console"), (s) => !SKIP.test(s) && !notHere.some((d) => s === d || s.startsWith(d + path.sep)));
+  cp(path.resolve(process.env.ETA_NODE_MODULES), path.join(EXT, "eta-agent", "console", "node_modules"), (s) => !SKIP.test(s));
+  cp(path.resolve(process.env.ETA_ENGINE_SRC), path.join(EXT, "eta-agent", "console", "engine"), (s) => !/[\\/]__pycache__([\\/]|$)|\.pyc$/.test(s));
+}
 // Python for Eta Engine (UPGRADE E1, 2026-11-13). The engine's launcher needs Python 3 (standard library only). Without it a PC that has no
 // Python failed on the first start. We ship python.org's "embeddable" package (about 11 MB, 22 MB unpacked, PSF licence) in console/python.
 // Pinned: exact version, size and SHA-256 (checked when the build downloads it; also published on python.org). 3.13.17 is the last 3.13
 // release with Windows binaries (3.13.18 is source only). To update: change the three values below and run the build.
 const PYV = { version: "3.13.17", size: 11441267, sha256: "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38" };
-{ const { createHash } = await import("crypto");
+// Linux: no bundled Python. Linux systems have python3 (Ubuntu ships it; the .deb lists it as needed) and Eta finds it (pythonCandidates, pyshim.mjs).
+if (!WIN) log("   Linux: no bundled Python, the system python3 is used");
+else { const { createHash } = await import("crypto");
   const zip = path.join(LAYER, "python", `python-${PYV.version}-embed-amd64.zip`);
   const sum = () => createHash("sha256").update(fs.readFileSync(zip)).digest("hex");
   if (!fs.existsSync(zip) || sum() !== PYV.sha256) {
@@ -165,7 +201,9 @@ const PYV = { version: "3.13.17", size: 11441267, sha256: "9e35319bffedab8b36ad4
 const NM = path.join(EXT, "eta-agent", "console", "node_modules"); let cut = 0;
 const rmCount = (p) => { if (!fs.existsSync(p)) return; for (const f of fs.readdirSync(p, { recursive: true })) { try { const s = fs.statSync(path.join(p, f)); if (s.isFile()) cut += s.size; } catch {} } fs.rmSync(p, { recursive: true, force: true }); };
 const ORT = path.join(NM, "onnxruntime-node", "bin");
-if (fs.existsSync(ORT)) for (const napi of fs.readdirSync(ORT)) { for (const os_ of ["darwin", "linux"]) rmCount(path.join(ORT, napi, os_)); rmCount(path.join(ORT, napi, "win32", "arm64")); }
+if (fs.existsSync(ORT)) for (const napi of fs.readdirSync(ORT)) {
+  if (WIN) { for (const os_ of ["darwin", "linux"]) rmCount(path.join(ORT, napi, os_)); rmCount(path.join(ORT, napi, "win32", "arm64")); }
+  else { for (const os_ of ["darwin", "win32"]) rmCount(path.join(ORT, napi, os_)); rmCount(path.join(ORT, napi, "linux", "arm64")); } }
 for (const f of fs.readdirSync(NM, { recursive: true })) if (String(f).endsWith(".map")) { const p = path.join(NM, f); try { cut += fs.statSync(p).size; fs.rmSync(p); } catch {} }
 // Jest snapshot folders are test data. Their file names are very long: with the install folder in front they passed Windows' 260-character limit and the
 // installer stopped with "MoveFile failed; code 3" (found 2026-11-14). Not needed to run, so they are not shipped.
@@ -184,6 +222,10 @@ log("4. eta-agent + console + 6 language helpers copied; Agent lives in the righ
 cp(path.join(LAYER, "brand"), A);
 for (const f of ["LICENSE", "NOTICE"]) fs.copyFileSync(path.join(ROOT, f), path.join(OUT, f));
 fs.appendFileSync(path.join(A, "ThirdPartyNotices.txt"), rd(path.join(LAYER, "third-party-eta.txt")));
+if (!WIN) { // Linux: the window and menu icon is resources/linux/code.png (512 x 512); there is no program-file icon to set
+  fs.copyFileSync(path.join(ROOT, "brand", "eta-app-icon-512.png"), path.join(A, "resources", "linux", "code.png"));
+  log("5. logo, LICENSE, NOTICE, notices");
+} else {
 const ico = path.join(ROOT, "brand", "eta-app-icon.ico");
 if (!fs.existsSync(RCEDIT)) fail("rcedit not found: " + RCEDIT);
 const r = spawnSync(RCEDIT, [path.join(OUT, "Eta IDE.exe"), "--set-icon", ico, "--set-version-string", "CompanyName", "26io Techlab", "--set-version-string", "ProductName", "Eta IDE",
@@ -191,6 +233,7 @@ const r = spawnSync(RCEDIT, [path.join(OUT, "Eta IDE.exe"), "--set-icon", ico, "
   "--set-version-string", "OriginalFilename", "Eta IDE.exe", "--set-version-string", "InternalName", "Eta IDE"], { encoding: "utf8" });
 if (r.status !== 0) fail("rcedit failed: " + (r.stderr || r.error));
 log("5. logo, LICENSE, NOTICE, notices, program file properties");
+}
 
 // ---------- 6. checks ----------
 const left = [];
@@ -200,11 +243,18 @@ if (/api\.github\.com\/copilot|aka\.ms\/|go\.microsoft\.com\/fwlink/i.test(pf)) 
 if (/releaseNotesUrl[^,]*microsoft/i.test(pf)) left.push("product.json still points release notes at Microsoft");
 if (!rd(WB).includes('"Eta Black"')) left.push("theme change missing");
 if (!fs.existsSync(path.join(EXT, "eta-agent", "console", "engine", "coli"))) left.push("Eta Engine missing in console/engine");
-if (!fs.existsSync(path.join(EXT, "eta-agent", "console", "python", "python.exe"))) left.push("bundled Python missing in console/python");
+if (WIN && !fs.existsSync(path.join(EXT, "eta-agent", "console", "python", "python.exe"))) left.push("bundled Python missing in console/python");
+if (!WIN) { // Linux: the program and its starter exist and can run, and the native parts are the Linux ones
+  for (const f of ["eta-ide", path.join("bin", "eta-ide"), path.join("resources", "app", "extensions", "eta-agent", "console", "engine", "qwen36")]) {
+    try { fs.accessSync(path.join(OUT, f), fs.constants.X_OK); } catch { left.push("not present or not runnable: " + f); } }
+  const ortL = path.join(NM, "onnxruntime-node", "bin", "napi-v6", "linux", "x64", "onnxruntime_binding.node");
+  if (fs.existsSync(path.join(NM, "onnxruntime-node")) && !fs.existsSync(ortL)) left.push("onnxruntime Linux x64 copy missing");
+  if (fs.existsSync(path.join(NM, "onnxruntime-node", "bin", "napi-v6", "win32"))) left.push("onnxruntime Windows copy still present (wrong node_modules?)");
+}
 { // B4: the engine that ships must be exactly the pinned one (console/engine-pin.json; update it on purpose with: node console/engine-pin.mjs write)
-  const { checkPin, readPin } = await import("./console/engine-pin.mjs");
-  const r = checkPin(path.join(EXT, "eta-agent", "console", "engine"), readPin());
-  if (!r.ok) left.push("the engine differs from the pin (console/engine-pin.json): " + r.problems.slice(0, 5).join("; "));
+  const { checkPin, readPin, pinFileFor } = await import("./console/engine-pin.mjs");
+  const r = checkPin(path.join(EXT, "eta-agent", "console", "engine"), readPin(pinFileFor(TARGET)));
+  if (!r.ok) left.push(`the engine differs from the pin (console/${path.basename(pinFileFor(TARGET))}): ` + r.problems.slice(0, 5).join("; "));
 }
 if (!fs.existsSync(path.join(EXT, "eta-agent", "dist", "extension.js"))) left.push("agent extension.js missing");
 if (!fs.existsSync(path.join(EXT, "eta-agent", "themes", "eta-black.json"))) left.push("Eta Black theme file missing");
@@ -215,5 +265,5 @@ for (const f of fs.readdirSync(OUT)) if (/vscodium|codium/i.test(f)) left.push("
   if (longest > 200) left.push(`a file path inside the app is ${longest} characters (limit 200), the installer would fail on normal PCs: ${which.slice(0, 120)}`);
 }
 if (left.length) fail("checks:\n  " + left.join("\n  "));
-fs.writeFileSync(path.join(OUT, "eta-build.json"), JSON.stringify({ base: "VSCodium " + base.version, commit: base.commit, built: new Date().toISOString() }, null, 2));
+fs.writeFileSync(path.join(OUT, "eta-build.json"), JSON.stringify({ base: "VSCodium " + base.version, commit: base.commit, built: new Date().toISOString(), ...(WIN ? {} : { target: TARGET }) }, null, 2));
 log(`6. checks passed\nDONE: Eta IDE on VSCodium ${base.version} in ${OUT}`);

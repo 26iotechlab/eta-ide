@@ -1,9 +1,10 @@
 // Test: a server the agent started must not outlive a HARD-killed engine, and a new engine must never stop the
-// servers of another engine that is still running. Windows only. No model needed. 2026-11-10.
+// servers of another engine that is still running. Windows and Linux (2026-12-09). No model needed. 2026-11-10.
 import fs from "fs"; import os from "os"; import path from "path"; import { spawn, spawnSync } from "child_process";
 let pass = 0, fail = 0;
 const ok = (c, n, g = "") => { c ? pass++ : fail++; console.log(`  ${c ? "PASS" : "FAIL"}  ${n}${c ? "" : `  (got ${g})`}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hardKill = (pid) => { if (process.platform === "win32") spawnSync("taskkill", ["/F", "/PID", String(pid)], { stdio: "ignore" }); else try { process.kill(pid, "SIGKILL"); } catch {} };
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "eta-left-home-")), ws = fs.mkdtempSync(path.join(os.tmpdir(), "eta-left-ws-"));
 const env = { ...process.env, USERPROFILE: home, HOME: home };
 const T = new URL("./terminal.mjs", import.meta.url).href;
@@ -19,7 +20,7 @@ const e1 = engine(8811);
 ok(await ready(e1), "the engine started a server in the background");
 ok(await up(8811), "the server answers");
 ok(fs.readdirSync(path.join(home, ".eta-ide")).some((f) => f === `procs-${e1.pid}.json`), "the engine wrote down what it started");
-spawnSync("taskkill", ["/F", "/PID", String(e1.pid)], { stdio: "ignore" }); await sleep(1500); // hard kill, only the engine (no /T)
+hardKill(e1.pid); await sleep(1500); // hard kill, only the engine (not its children)
 ok(await up(8811), "after the hard kill the server is still running (the old bug)");
 
 console.log("== a second engine is running at the same time");
@@ -34,7 +35,7 @@ ok(!(await up(8811)), "the left-over server is gone");
 ok(await up(8812), "the server of the engine that is still running is NOT touched");
 ok(!fs.existsSync(path.join(home, ".eta-ide", `procs-${e1.pid}.json`)), "the dead engine's list is removed");
 
-spawnSync("taskkill", ["/F", "/T", "/PID", String(e2.pid)], { stdio: "ignore" });
+if (process.platform === "win32") spawnSync("taskkill", ["/F", "/T", "/PID", String(e2.pid)], { stdio: "ignore" }); else hardKill(e2.pid); // its server is stopped by the cleanup below (on Linux it runs in its own group)
 spawnSync(process.execPath, ["--input-type=module", "-e", `const t = await import(${JSON.stringify(T)}); await t.cleanupLeftovers();`], { env });
 console.log(`\n========== ${pass} passed, ${fail} failed ==========`);
 process.exit(fail ? 1 : 0);

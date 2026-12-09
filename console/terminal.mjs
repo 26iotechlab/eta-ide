@@ -11,6 +11,7 @@
 // is stopped on timeout, output cleaned (no colour codes, no progress bars) and cut to head + tail.
 import { spawn, spawnSync, execFile } from "child_process";
 import path from "path"; import fs from "fs"; import os from "os";
+import "./pyshim.mjs"; // Linux: "python" works when only python3 exists (2026-12-09)
 import { redact, safeEnv } from "./redact.mjs";
 
 const WIN = process.platform === "win32";
@@ -84,8 +85,19 @@ function deleteVerdict(cmd, root) {
 // "rd /s" was blocked, the model deleted the file with "del" and then the empty folder with "rmdir".
 // Copying INTO the project from outside stays allowed (only the destination counts for copy).
 const MUTATE = /^\s*(del|erase|rd|rmdir|rm|unlink|move|mv|ren|rename|Remove-Item|Move-Item|Rename-Item|Set-Content|Add-Content|Clear-Content|Out-File|New-Item|mkdir|md|touch|truncate|attrib)\b/i;
-const COPY = /^\s*(copy|cp|xcopy|robocopy|Copy-Item)\b/i;
-const PATHS = /"([a-z]:[\\\/][^"]*|\\\\[^"]+)"|'([a-z]:[\\\/][^']*)'|(?:^|\s|=)([a-z]:[\\\/][^\s"'|&;>]*|\\\\[^\s"'|&;>]+|~[\\\/][^\s"'|&;>]*|%USERPROFILE%[^\s"'|&;>]*|\$env:\w+[^\s"'|&;>]*|\$HOME[^\s"'|&;>]*|(?:\.\.[\\\/])+[^\s"'|&;>]*|\.\.)(?=\s|$|[|&;>"'])/gi;
+// ln: like copy, only the link that is made (the last argument) counts. 2026-12-09: "ln -sf /dev/null ~/.bashrc" passed.
+const COPY = /^\s*(copy|cp|xcopy|robocopy|Copy-Item|ln)\b/i;
+// 2026-12-09 LIVE-CAUGHT in WSL: on Linux a full path is "/home/…", "/tmp/…", which this list did not know, so
+// "touch /tmp/x", "mkdir /home/u/new", "rm /home/u/other/keep.txt" passed. Windows keeps the old list: there "/s", "/q"
+// are command switches, not paths.
+const PATHS = WIN
+  ? /"([a-z]:[\\\/][^"]*|\\\\[^"]+)"|'([a-z]:[\\\/][^']*)'|(?:^|\s|=)([a-z]:[\\\/][^\s"'|&;>]*|\\\\[^\s"'|&;>]+|~[\\\/][^\s"'|&;>]*|%USERPROFILE%[^\s"'|&;>]*|\$env:\w+[^\s"'|&;>]*|\$HOME[^\s"'|&;>]*|(?:\.\.[\\\/])+[^\s"'|&;>]*|\.\.)(?=\s|$|[|&;>"'])/gi
+  : /"((?:[a-z]:[\\\/]|\\\\|\/|~\/)[^"]*)"|'((?:[a-z]:[\\\/]|\/|~\/)[^']*)'|(?:^|\s|=)([a-z]:[\\\/][^\s"'|&;>]*|\/(?![a-z]{1,2}(?=\s|$))[^\s"'|&;>]*|~[\\\/][^\s"'|&;>]*|~(?=\s|$)|\$HOME[^\s"'|&;>]*|(?:\.\.[\\\/])+[^\s"'|&;>]*|\.\.)(?=\s|$|[|&;>"'])/gi;
+const SYSDIR = /(^|[\s>"'])([a-z]:\\(windows|program files( \(x86\))?|programdata)\b|\/(etc|usr|bin|sbin|boot|sys)\/)/i;
+// The destination of a copy or link: the last argument that is not an option. Windows "/s" "/y" are options there; on
+// Linux "/tmp" is a path, not an option.
+const OPT = WIN ? /^(-{1,2}[\w-]+|\/[a-z]+(:\S*)?)$/i : /^-{1,2}[\w-]+(=\S*)?$/;
+const lastArg = (seg) => { const a = (seg.match(/"[^"]*"|'[^']*'|\S+/g) || []).slice(1).map((x) => x.replace(/^["']|["']$/g, "")).filter((x) => !OPT.test(x)); return a.length >= 2 ? a[a.length - 1] : null; };
 function outsideOf(root, p) {
   if (!root) return /^[a-z]:|^\\\\|^~|^%|^\$/i.test(p);
   if (/^(~|%USERPROFILE%|\$env:|\$HOME|\\\\)/i.test(p)) return true;
@@ -95,14 +107,11 @@ function outsideOf(root, p) {
 function changesOutside(cmd, root) {
   for (const seg of cmd.split(/&&|\|\||;|\|/)) {
     const paths = []; let m; PATHS.lastIndex = 0;
-    while ((m = PATHS.exec(seg))) paths.push(m[1] || m[2] || m[3]);
+    while ((m = PATHS.exec(seg))) paths.push(m.slice(1).find(Boolean));
     const redir = [...seg.matchAll(/>>?\s*("([^"]+)"|(\S+))/g)].map((x) => x[2] || x[3]).filter((x) => !/^(nul|&\d|\$null|\/dev\/null)$/i.test(x));
     if (redir.some((p) => outsideOf(root, p))) return true;
     if (MUTATE.test(seg) && paths.some((p) => outsideOf(root, p))) return true;
-    if (COPY.test(seg)) { // destination = the last argument that is not an option
-      const args = (seg.match(/"[^"]*"|'[^']*'|\S+/g) || []).slice(1).map((a) => a.replace(/^["']|["']$/g, "")).filter((a) => !/^(-{1,2}[\w-]+|\/[a-z]+(:\S*)?)$/i.test(a));
-      if (args.length >= 2 && outsideOf(root, args[args.length - 1])) return true;
-    }
+    if (COPY.test(seg)) { const d = lastArg(seg); if (d && outsideOf(root, d)) return true; } // only the destination counts
   }
   return false;
 }
@@ -113,8 +122,13 @@ function outsideVerdict(cmd, root) {
   const m = cmd.match(/(^|&&|;)\s*(cd|pushd|Set-Location|chdir)\s+(\/d\s+)?("[^"]+"|\S+)/i);
   if (m && root) { const t = m[4].replace(/^"|"$/g, ""); const rel = path.relative(path.resolve(root), path.resolve(root, t));
     if (rel.startsWith("..") || path.isAbsolute(rel)) return { level: "ask", why: "works outside the project folder" }; }
-  if (/(^|[\s>"'])([a-z]:\\(windows|program files( \(x86\))?|programdata)\b|\/(etc|usr|bin|sbin|boot|sys)\/)/i.test(cmd) && /(>|\b(copy|move|xcopy|robocopy|cp|mv|del|rm|Set-Content|Out-File|New-Item|Copy-Item|Move-Item)\b)/i.test(cmd))
-    return { level: "block", why: "changes system folders" };
+  // 2026-12-09: per command part, and for a copy only its destination counts ("cp /usr/share/dict/words ./w.txt" only
+  // reads a system file and was wrongly refused).
+  for (const seg of cmd.split(/&&|\|\||;|\|/)) {
+    const where = COPY.test(seg) ? " " + (lastArg(seg) || "") : seg;
+    if (SYSDIR.test(where) && /(>|\b(copy|move|xcopy|robocopy|cp|mv|del|rm|ln|Set-Content|Out-File|New-Item|Copy-Item|Move-Item)\b)/i.test(seg))
+      return { level: "block", why: "changes system folders" };
+  }
   return null;
 }
 
@@ -161,7 +175,10 @@ export function cleanOutput(s, max = 4000) {
 
 export function killTree(pid) {
   if (!pid) return;
-  try { if (WIN) spawnSync("taskkill", ["/F", "/T", "/PID", String(pid)], { stdio: "ignore", windowsHide: true }); else process.kill(-pid, "SIGKILL"); } catch {}
+  if (WIN) { try { spawnSync("taskkill", ["/F", "/T", "/PID", String(pid)], { stdio: "ignore", windowsHide: true }); } catch {} return; }
+  // Linux/macOS: our programs start as their own group (detached), so stop the whole group; a program that is not a
+  // group leader (a child found in a leftover list) is stopped by its own number.
+  try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch {} }
 }
 
 // ---------- leftovers: background programs must never outlive Eta ----------
@@ -180,21 +197,39 @@ function winProcs() { // Map pid -> { ppid, born }   (born = start time, Windows
     { windowsHide: true, timeout: 20000, maxBuffer: 8 << 20 }, (err, so) => {
       const m = new Map(); for (const l of String(so || "").split(/\r?\n/)) { const [a, b, c] = l.trim().split(","); if (c) m.set(+a, { ppid: +b, born: c }); } res(m); }));
 }
+// Linux: the same map from /proc (born = start time in clock ticks since boot). 2026-12-09: before this, the leftover
+// safety step was Windows-only, so on Linux a server outlived a hard-killed engine. macOS has no /proc: empty map, no-op.
+function linuxProcs() {
+  const m = new Map(); let ids = []; try { ids = fs.readdirSync("/proc").filter((d) => /^\d+$/.test(d)); } catch {}
+  for (const d of ids) { try { const s = fs.readFileSync(`/proc/${d}/stat`, "utf8"), f = s.slice(s.lastIndexOf(")") + 2).split(" ");
+    if (f[0] !== "Z") m.set(+d, { ppid: +f[1], born: f[19] }); } catch {} } // a zombie is dead (only not yet reaped)
+  return m;
+}
+const procMap = () => (WIN ? winProcs() : Promise.resolve(linuxProcs()));
+// Linux/macOS: stop everything a program started (its children and their children) but keep the program itself, e.g.
+// the panel's "stop the running command" keeps the shell open. Returns how many were stopped. 2026-12-09: the panel
+// used a Windows-only command, so on Linux the button did nothing. (Windows keeps its own way in server.mjs.)
+export function killChildren(pid, all = linuxProcs()) {
+  if (WIN || !pid) return 0;
+  const tree = treeOf(all, pid).filter((x) => x.pid !== pid).reverse(); // deepest first
+  for (const x of tree) { try { process.kill(x.pid, "SIGKILL"); } catch {} }
+  return tree.length;
+}
 const treeOf = (all, pid) => { const out = [], q = [pid]; while (q.length) { const p = q.shift(); if (!all.has(p) || out.some((x) => x.pid === p)) continue; out.push({ pid: p, born: all.get(p).born }); for (const [c, v] of all) if (v.ppid === p && c !== p) q.push(c); } return out; };
 function writeLedger(list) { try { if (!list.length) { fs.rmSync(LEDGER, { force: true }); return; } fs.mkdirSync(LDIR, { recursive: true }); fs.writeFileSync(LEDGER, JSON.stringify({ engine: { pid: process.pid, born: selfBorn }, list })); } catch {} }
 function saveLedger() { writeLedger([...procs.values()].filter((r) => r.status === "running" && r.tree?.length).map((r) => ({ id: r.id, command: r.command, tree: r.tree }))); }
 async function recordTree(rec) { // called once a background program is up; best effort, never blocks the agent
-  if (!WIN || !rec.pid) return;
-  try { const all = await winProcs(); if (!selfBorn && all.has(process.pid)) selfBorn = all.get(process.pid).born;
+  if (!rec.pid) return;
+  try { const all = await procMap(); if (!all.size) return; if (!selfBorn && all.has(process.pid)) selfBorn = all.get(process.pid).born;
     const t = treeOf(all, rec.pid); if (t.length) { rec.tree = t; if (procs.has(rec.id)) saveLedger(); } } catch {}
 }
 function killRec(rec) { killTree(rec.pid); for (const x of rec.tree || []) if (x.pid !== rec.pid) killTree(x.pid); }
 // Called once when the engine starts: stops programs a crashed or hard-killed engine left running.
 export async function cleanupLeftovers() {
-  if (!WIN) return 0;
   let files = []; try { files = fs.readdirSync(LDIR).filter((f) => /^procs-\d+\.json$/.test(f) && path.join(LDIR, f) !== LEDGER); } catch {}
   if (!files.length) return 0;
-  const all = await winProcs(); let n = 0;
+  const all = await procMap(); if (!all.size) return 0; // cannot see programs here: never delete a list blindly
+  let n = 0;
   for (const f of files) {
     const fp = path.join(LDIR, f); let j; try { j = JSON.parse(fs.readFileSync(fp, "utf8")); } catch { try { fs.rmSync(fp, { force: true }); } catch {} continue; }
     const eng = all.get(j?.engine?.pid);

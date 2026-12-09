@@ -11,6 +11,8 @@ import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 8795;
+// the real boltons project used by some checks; in WSL the same folder is seen as /mnt/d (2026-12-09)
+const BOLTONS = process.env.ETA_BOLTONS || (process.platform === "win32" ? "D:/eta-tests/boltons" : "/mnt/d/eta-tests/boltons");
 const BASE = `http://127.0.0.1:${PORT}`;
 const SANDBOX = path.join(__dirname, ".sys-sandbox");
 let pass = 0, fail = 0; const failures = [];
@@ -214,7 +216,7 @@ function startMock() {
 
   section("spawn-many: parallel isolated runs (Phase B)");
   const wsMany = fresh("many");
-  try { execSync("git init && git add -A && git commit --allow-empty -m init", { cwd: wsMany, stdio: "ignore", shell: "cmd.exe" }); } catch { /* git may be absent */ }
+  try { execSync("git init && git add -A && git commit --allow-empty -m init", { cwd: wsMany, stdio: "ignore", shell: process.platform === "win32" ? "cmd.exe" : "/bin/sh" }); } catch { /* git may be absent */ }
   mock.queues.set("TASK-AA", [{ tool: "write_file", args: { path: "a.txt" } }, { tool: "finish", args: { summary: "a done" } }]);
   mock.queues.set("TASK-BB", [{ tool: "write_file", args: { path: "b.txt" } }, { tool: "finish", args: { summary: "b done" } }]);
   mock.contents.set("TASK-AA", ["alpha-content"]);
@@ -2114,7 +2116,8 @@ FAILED (errors=2)`;
       // failures. This directly violated the project's own stated design ("N failures usually
       // cascade from ONE gap, so lead with the FIRST instead of splitting attention over all" —
       // the comment on falsifyingCase, 2 functions above, which already gets this right).
-      const pf1 = A.parseFailure(UNITTEST_OUT, "D:\\ws");
+      const pf1 = process.platform === "win32" ? A.parseFailure(UNITTEST_OUT, "D:\\ws") // Linux prints Linux paths (2026-12-09)
+        : A.parseFailure(UNITTEST_OUT.split("D:\\ws\\").join("/home/u/ws/"), "/home/u/ws");
       check("parseFailure: leads with the FIRST failure's real impl-file frame, not the last", /calc\.py at line 58/.test(pf1), pf1);
       check("parseFailure: does NOT report the later failure's test-file line instead", !/test_calc\.py at line 6/.test(pf1), pf1);
       check("parseFailure: pairs the exception with the SAME (first) failure as the chosen frame", /ValueError: Bad input/.test(pf1) && !/AssertionError: 14\.0/.test(pf1), pf1);
@@ -3137,7 +3140,7 @@ Body.`);
         // Same bug, reconfirmed against the actual live boltons workspace (not just the synthetic
         // fixture above): `tests/test_ioutils.py` really does `from boltons import ioutils` and
         // nothing else naming that module.
-        const bg = await A.buildDepGraph("D:/eta-tests/boltons");
+        const bg = await A.buildDepGraph(BOLTONS + "");
         check("buildDepGraph: real boltons workspace — tests/test_ioutils.py -> boltons/ioutils.py edge exists", (bg["tests/test_ioutils.py"]?.imports || []).includes("boltons/ioutils.py"), JSON.stringify(bg["tests/test_ioutils.py"]));
       }
 
@@ -3887,7 +3890,7 @@ Body.`);
         } finally { fs.rmSync(dtcRoot4, { recursive: true, force: true }); }
 
         check("detectTestCmd: the real boltons workspace now resolves to the full-suite pytest command",
-          (await A.detectTestCmd("D:/eta-tests/boltons")) === "python -m pytest -q");
+          (await A.detectTestCmd(BOLTONS + "")) === "python -m pytest -q");
       }
 
       // ---- MULTI-FILE TEST-LOCK BUG (found live on run 34, a real multi-file from-scratch
@@ -5144,8 +5147,8 @@ TypeError: LRUCache.__init__() missing 1 required positional argument: 'clock'
         // against the real, permanent boltons corpus (not just a synthetic fixture) — these classes'
         // structure predates and outlives this run's temporary bug injection. ----
         {
-          const ioutilsSrc = fs.readFileSync("D:/eta-tests/boltons/boltons/ioutils.py", "utf8");
-          const testIoutilsSrc = fs.readFileSync("D:/eta-tests/boltons/tests/test_ioutils.py", "utf8");
+          const ioutilsSrc = fs.readFileSync(BOLTONS + "/boltons/ioutils.py", "utf8");
+          const testIoutilsSrc = fs.readFileSync(BOLTONS + "/tests/test_ioutils.py", "utf8");
           check("isolateDef: without wantCls, an ambiguous name ('read', defined by 4 classes here) still returns the FIRST textual occurrence — unchanged default behavior",
             /Read n characters from the buffer/.test(A.isolateDef(ioutilsSrc, "read")));
           const rightRead = A.isolateDef(ioutilsSrc, "read", "MultiFileReader");
@@ -5198,8 +5201,8 @@ TypeError: LRUCache.__init__() missing 1 required positional argument: 'clock'
         // would target the abstract stub — dead code for this test, since both subclasses override
         // it — so the surgical-fix ladder could retry forever and never touch the real bug. ----
         {
-          const queueSrc = fs.readFileSync("D:/eta-tests/boltons/boltons/queueutils.py", "utf8");
-          const testQueueSrc = fs.readFileSync("D:/eta-tests/boltons/tests/test_queueutils.py", "utf8");
+          const queueSrc = fs.readFileSync(BOLTONS + "/boltons/queueutils.py", "utf8");
+          const testQueueSrc = fs.readFileSync(BOLTONS + "/tests/test_queueutils.py", "utf8");
           const implDefsQ = new Map([["_push_entry", "boltons/queueutils.py"], ["_pop_entry", "boltons/queueutils.py"], ["add", "boltons/queueutils.py"], ["remove", "boltons/queueutils.py"], ["_cull", "boltons/queueutils.py"], ["peek", "boltons/queueutils.py"], ["pop", "boltons/queueutils.py"]]);
           const srcByFileQ = new Map([["boltons/queueutils.py", queueSrc]]);
           const fakeAgentQ = { authoritativeTests: { "tests/test_queueutils.py": testQueueSrc } };
@@ -5249,8 +5252,8 @@ TypeError: LRUCache.__init__() missing 1 required positional argument: 'clock'
         // returned null and `isolateDef`'s "first occurrence" fallback would have targeted LRI's
         // __getitem__ (textually first in the file), not LRU's (the actually-implicated one). ----
         {
-          const cacheSrc = fs.readFileSync("D:/eta-tests/boltons/boltons/cacheutils.py", "utf8");
-          const testCacheSrc = fs.readFileSync("D:/eta-tests/boltons/tests/test_cacheutils.py", "utf8");
+          const cacheSrc = fs.readFileSync(BOLTONS + "/boltons/cacheutils.py", "utf8");
+          const testCacheSrc = fs.readFileSync(BOLTONS + "/tests/test_cacheutils.py", "utf8");
           const implDefsC = new Map([["__getitem__", "boltons/cacheutils.py"], ["__setitem__", "boltons/cacheutils.py"], ["values", "boltons/cacheutils.py"], ["itervalues", "boltons/cacheutils.py"]]);
           const srcByFileC = new Map([["boltons/cacheutils.py", cacheSrc]]);
           const fakeAgentC = { authoritativeTests: { "tests/test_cacheutils.py": testCacheSrc } };
@@ -5310,8 +5313,8 @@ TypeError: LRUCache.__init__() missing 1 required positional argument: 'clock'
         // `__str__` at all; baseline-restore correctly caught the non-improving result and reverted,
         // so no file was left worse off, but the bug was never fixed either. ----
         {
-          const iterSrc = fs.readFileSync("D:/eta-tests/boltons/boltons/iterutils.py", "utf8");
-          const testPathSrc = fs.readFileSync("D:/eta-tests/boltons/tests/test_pathaccesserror.py", "utf8");
+          const iterSrc = fs.readFileSync(BOLTONS + "/boltons/iterutils.py", "utf8");
+          const testPathSrc = fs.readFileSync(BOLTONS + "/tests/test_pathaccesserror.py", "utf8");
           const implDefsP = new Map([["__str__", "boltons/iterutils.py"], ["__repr__", "boltons/iterutils.py"], ["get_path", "boltons/iterutils.py"]]);
           const srcByFileP = new Map([["boltons/iterutils.py", iterSrc]]);
           const fakeAgentP = { authoritativeTests: { "tests/test_pathaccesserror.py": testPathSrc } };

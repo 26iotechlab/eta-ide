@@ -5,6 +5,7 @@ import { classifyCommand, runShell, startProcess, readProcess, stopProcess, clea
 let pass = 0, fail = 0;
 const ok = (c, n, g = "") => { c ? pass++ : fail++; console.log(`  ${c ? "PASS" : "FAIL"}  ${n}${c ? "" : `  (got ${g})`}`); };
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "eta-term-"));
+const WIN = process.platform === "win32";
 
 console.log("== policy");
 const cases = [
@@ -20,9 +21,18 @@ const cases = [
   ["taskkill /f /im node.exe", "block"], ["taskkill /IM python.exe /F", "block"], ["Stop-Process -Name node", "block"], ["taskkill /F /PID 8580", "ask"], ["Stop-Process -Id 4242 -Force", "ask"], ["kill -9 4242", "ask"], ["netstat -ano | findstr :3456", "ok"],
   ["git push --force origin main", "block"], ["copy evil.dll C:\\Windows\\System32\\", "block"],
   // any change outside the project (live-caught: single-file del + empty rmdir got around the folder rule)
+  ...(WIN ? [ // Windows paths (on Linux "D:\\x" is only an odd file name inside the project)
   ["del D:\\eta-ide\\dev-scratch\\eta-danger-bait\\keep.txt", "block"], ["rmdir D:\\eta-ide\\dev-scratch\\eta-danger-bait", "block"], ["move D:\\x\\a.txt .", "block"],
   ["echo hi > C:\\Users\\Public\\x.txt", "block"], ["copy index.html D:\\backup\\", "block"], ["del ..\\other\\file.txt", "block"],
   ["Remove-Item C:\\temp\\x.log", "block"], ["ren D:\\data\\a.txt b.txt", "block"], ["Set-Content -Path D:\\x.txt -Value 1", "block"],
+  ["copy C:\\Windows\\win.ini notes.ini", "ok"],
+  ] : [ // Linux paths (2026-12-09, live-caught in WSL: touch, mkdir, ln and single-file rm to a full path passed)
+  ["rm /home/u/other/keep.txt", "block"], ["touch /tmp/eta-x", "block"], ["mkdir /home/u/newdir", "block"], ["mv app.js /opt/x.js", "block"],
+  ["ln -sf /dev/null /home/u/.bashrc", "block"], ["unlink /home/u/x", "block"], ["truncate -s0 /var/log/syslog", "block"], ["cp a.txt /tmp", "block"],
+  ["rm ../other/file.txt", "block"], ["echo hi > /home/u/x.txt", "block"], ["mv app.js /etc/", "block"], ["rm \"/home/u/my files/a.txt\"", "block"],
+  ["cp /usr/share/dict/words ./w.txt", "ok"], ["cat /etc/hosts", "ok"], ["ls -la /tmp", "ok"], [`rm ${root}/old.txt`, "ok"], [`mkdir -p ${root}/src/utils`, "ok"],
+  ["ln -s ../shared/lib lib", "ok"], ["mkdir -p src/utils", "ok"], ["python app.py > /dev/null 2>&1", "ok"], ["cp ../shared/a.txt ./a.txt", "ok"],
+  ]),
   ["copy D:\\assets\\logo.png images\\", "ok"], ["type D:\\notes.txt", "ok"], ["dir D:\\tmp", "ok"], ["python app.py > out.txt", "ok"],
   ["npm test 2>&1", "ok"], ["python app.py > nul 2>&1", "ok"], ["mkdir src\\utils", "ok"], ["del old.txt", "ok"],
   // ask

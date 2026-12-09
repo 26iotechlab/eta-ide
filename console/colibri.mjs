@@ -29,6 +29,41 @@ export function findPython() {
   return null;
 }
 
+// ---------- processors without AVX2 (2026-12-09) ----------
+// The engine is built for x86-64-v3 (AVX2 + FMA + BMI2 + MOVBE). On an older or cheap processor (many Celeron/Pentium
+// laptops, Intel before 2013) that program cannot start at all. Eta ships a second build, qwen36-compat(.exe), made for
+// x86-64-v2 (about 2009 and newer), and picks it ONLY when the processor clearly lacks AVX2. Unknown = the normal build.
+// ETA_ENGINE_COMPAT=1 forces the compat build, =0 forbids it.
+export function lacksV3(cpuinfoFlags) { // pure: the "flags" text of /proc/cpuinfo -> true / false / null (unknown)
+  const f = String(cpuinfoFlags || "").toLowerCase().split(/\s+/);
+  if (f.length < 5) return null;
+  return !["avx2", "fma", "bmi2", "movbe"].every((x) => f.includes(x));
+}
+let _avx2 = undefined;
+export function cpuHasAvx2() { // true / false / null (could not tell); asked once per process
+  if (_avx2 !== undefined) return _avx2;
+  _avx2 = null;
+  try {
+    if (process.arch !== "x64") return _avx2;
+    if (process.platform === "linux") {
+      const m = fs.readFileSync("/proc/cpuinfo", "utf8").match(/^flags\s*:\s*(.*)$/m); const l = m ? lacksV3(m[1]) : null;
+      if (l !== null) _avx2 = !l;
+    } else if (process.platform === "win32") { // kernel32 IsProcessorFeaturePresent(40 = PF_AVX2_INSTRUCTIONS_AVAILABLE)
+      const ps = "Add-Type -Name P -Namespace EtaCpu -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern bool IsProcessorFeaturePresent(int f);'; [EtaCpu.P]::IsProcessorFeaturePresent(40)";
+      const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ps, "utf16le").toString("base64")], { encoding: "utf8", timeout: 20000, windowsHide: true });
+      const t = String(r.stdout || "").trim();
+      if (t === "True") _avx2 = true; else if (t === "False") _avx2 = false;
+    }
+  } catch {}
+  return _avx2;
+}
+export function compatEnginePath(dir, hasAvx2 = cpuHasAvx2(), env = process.env, exists = fs.existsSync) {
+  const p = path.join(dir, process.platform === "win32" ? "qwen36-compat.exe" : "qwen36-compat");
+  if (env.ETA_ENGINE_COMPAT === "0") return null;
+  if (env.ETA_ENGINE_COMPAT !== "1" && hasAvx2 !== false) return null;
+  return exists(p) ? p : null;
+}
+
 export function findColibri() {
   const dir = process.env.ETA_ENGINE_DIR || process.env.ETA_COLIBRI_DIR || [path.join(HERE, "engine"), path.join(HERE, "colibri")].find((d) => fs.existsSync(path.join(d, "coli"))) || path.join(HERE, "engine");
   if (!fs.existsSync(path.join(dir, "coli")) || !fs.existsSync(path.join(dir, "qwen36.exe")) && !fs.existsSync(path.join(dir, "qwen36"))) return null;
@@ -107,7 +142,7 @@ export function colibriPack(c, gguf, outDir, timeoutMs = 3600000) {
     const finish = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
     const p = spawn(c.python.cmd, [...c.python.pre, "-I", "coli", "import", "--out", tmp, "--mode", "copy", gguf], { cwd: c.dir, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
     p.stderr?.on("data", (d) => { err = (err + String(d)).slice(-400); });
-    const timer = setTimeout(() => { try { spawnSync("taskkill", ["/F", "/T", "/PID", String(p.pid)], { stdio: "ignore", windowsHide: true }); } catch {} finish({ ok: false, error: "packing took too long" }); }, timeoutMs);
+    const timer = setTimeout(() => { try { if (process.platform === "win32") spawnSync("taskkill", ["/F", "/T", "/PID", String(p.pid)], { stdio: "ignore", windowsHide: true }); else p.kill("SIGKILL"); } catch {} finish({ ok: false, error: "packing took too long" }); }, timeoutMs);
     p.on("error", (e) => finish({ ok: false, error: String(e.message || e) }));
     p.on("exit", (code) => {
       if (done) return;
@@ -150,6 +185,9 @@ export async function launchColibri(c, modelDir, port, plan, emit = () => {}, re
   // RTX 3060: 57 of 64 expert slots on the card, edit task 22 s instead of 85-110 s (2026-11-09).
   if (plan.vulkan && !process.env.COLI_VK_WINDOW_PROBE_MB) env.COLI_VK_WINDOW_PROBE_MB = "0";
   if (process.env.ETA_COLI_LOG) { env.COLI_PREFIX_LOG = "1"; }
+  const compat = compatEnginePath(c.dir); // processor without AVX2: the engine build that can run on it
+  if (compat && !process.env.COLI_ENGINE) { env.COLI_ENGINE = compat; emit("this processor has no AVX2, so Eta uses the engine built for older processors (it is slower, but it runs)"); }
+  else if (cpuHasAvx2() === false && !compat) emit("this processor has no AVX2 and the engine built for older processors is missing: the engine may not start");
   delete env.ELECTRON_RUN_AS_NODE;
   emit(`starting Eta Engine on :${port} (ram ${plan.ram ? plan.ram + " GB" : "auto"}, ${plan.cap} experts per layer, graphics card ${plan.vulkan ? "on" : "off"})…`);
   const proc = spawn(c.python.cmd, [...c.python.pre, ...colibriArgs(modelDir, port, plan)], { cwd: c.dir, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });

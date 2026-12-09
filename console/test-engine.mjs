@@ -26,7 +26,7 @@ const ctxFor = (root) => ({ root, log: () => {}, approve: async () => true, auto
 async function testUnits() {
   section("units: path cleaning, de-entity, fences, unwrap");
   check("cleanRel strips /mnt/data/", cleanRel("/mnt/data/x.py") === "x.py");
-  check("cleanRel strips stacked prefixes + workspace echo", cleanRel("root/hb1/x.js", "d:\\any\\hb1") === "x.js");
+  check("cleanRel strips stacked prefixes + workspace echo", cleanRel("root/hb1/x.js", process.platform === "win32" ? "d:\\any\\hb1" : "/any/hb1") === "x.js");
   check("cleanRel leaves normal paths alone", cleanRel("src/app.js") === "src/app.js");
   check("deEntity fixes &lt;div&gt;", deEntity("&lt;div&gt;").text === "<div>");
   check("deEntity leaves clean code alone", deEntity("if (a<b) x();").changed === false);

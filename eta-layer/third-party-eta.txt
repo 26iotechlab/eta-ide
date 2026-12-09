@@ -2,8 +2,10 @@
 ================================================================================
 Streaming engine used by Eta Engine
 Source: Colibri v2.1.0, https://github.com/JustVugg/colibri
-One file is changed by 26io Techlab: qwen36.exe is rebuilt from Colibri v2.1.0 with one fix in c/backend_vulkan.c
-(see engine/ETA-CHANGES.txt and engine/eta-window-fix.patch). All other files are used without changes.
+Changed by 26io Techlab: qwen36.exe is rebuilt from Colibri v2.1.0 with one fix in c/backend_vulkan.c, and
+qwen36-compat.exe is the same source with the same fix, built for processors without AVX2 (see engine/ETA-CHANGES.txt
+and engine/eta-window-fix.patch). On Linux, the qwen36, qwen36-compat and colibri programs are built by 26io Techlab
+from the same source with the same fix, against Ubuntu 22.04's C library. All other files are used without changes.
 Licensed under the Apache License, Version 2.0:
 ================================================================================
 

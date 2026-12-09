@@ -6,6 +6,7 @@
 // Run: node test-patterns.mjs
 import { PATTERNS, findPattern, patternBlock } from "./patterns.mjs";
 import { execFileSync } from "child_process";
+import "./pyshim.mjs"; // Linux: "python" works when only python3 exists, as in Eta itself (2026-12-09)
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";

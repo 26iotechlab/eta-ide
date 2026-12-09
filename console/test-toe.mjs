@@ -1,9 +1,10 @@
 // TOE1 test: no model, no GPU. Run: node test-toe.mjs
 import { testsOfExistingRoute, topLevelNames, missingNames, looksLikePython, makeMutants, trimCutTail } from "./testsofexisting.mjs";
 import fs from "fs"; import os from "os"; import path from "path"; import { spawnSync } from "child_process";
+import "./pyshim.mjs"; // Linux: "python" works when only python3 exists, as in Eta itself (2026-12-09)
 let pass = 0, fail = 0;
 const check = (n, c, x = "") => { if (c) { pass++; console.log("  PASS  " + n); } else { fail++; console.log("  FAIL  " + n + (x ? " - " + x : "")); } };
-const T = "D:/eta-ide/dev-scratch/reality/tasks/07-write-tests-textutils";
+const T = (process.env.ETA_REALITY || (process.platform === "win32" ? "D:/eta-ide/dev-scratch/reality" : "/mnt/d/eta-ide/dev-scratch/reality")) + "/tasks/07-write-tests-textutils"; // WSL sees D: as /mnt/d
 const src = fs.readFileSync(T + "/start/textutils.py", "utf8");
 const snap = new Map([["textutils.py", src]]);
 const task = fs.readFileSync(T + "/task.txt", "utf8");

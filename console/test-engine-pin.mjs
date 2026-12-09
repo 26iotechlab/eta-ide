@@ -1,7 +1,7 @@
 // Test: the engine pin (B4, 2026-11-13). Temp folders only. NO model, NO server. Also checks the real console/engine against the real pin.
 // Run: node test-engine-pin.mjs
 import * as fs from "fs"; import * as os from "os"; import * as path from "path";
-import { hashTree, makePin, checkPin, readPin } from "./engine-pin.mjs";
+import { hashTree, makePin, checkPin, readPin, pinFileFor, PIN_FILE } from "./engine-pin.mjs";
 let pass = 0, fail = 0; const ok = (c, n, g) => { c ? pass++ : fail++; console.log(`  ${c ? "PASS" : "FAIL"}  ${n}${c ? "" : " (got " + JSON.stringify(g) + ")"}`); };
 const d = fs.mkdtempSync(path.join(os.tmpdir(), "eta-pin-"));
 const W = (r, t) => { const f = path.join(d, r); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
@@ -21,4 +21,9 @@ fs.rmSync(d, { recursive: true, force: true });
 const real = readPin(); ok(real && real.files.length > 50 && real.version === "2.1.0", "engine-pin.json exists (Colibri 2.1.0)", real && [real.files.length, real.version]);
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 const rr = checkPin(path.join(here, "engine"), real); ok(rr.ok, "the real console/engine matches its pin", rr.problems.slice(0, 5));
+// Linux (2026-12-09): its own pin file, with the Linux programs and no Windows programs
+ok(path.basename(pinFileFor("linux")) === "engine-pin-linux.json" && pinFileFor("win32") === PIN_FILE, "each system has its own pin file");
+const lp = readPin(pinFileFor("linux")), names = new Set((lp?.files || []).map((f) => f.path));
+ok(lp && lp.version === "2.1.0" && ["coli", "qwen36", "qwen36-compat", "colibri", "LICENSE-colibri.txt", "NOTICE-colibri.txt"].every((n) => names.has(n)), "engine-pin-linux.json lists the Linux engine programs and licences", lp && [...names].slice(0, 8));
+ok(lp && ![...names].some((n) => /\.(exe|cmd|dll)$/i.test(n)), "the Linux pin has no Windows programs");
 console.log(`========== ${pass} passed, ${fail} failed ==========`); process.exit(fail ? 1 : 0);

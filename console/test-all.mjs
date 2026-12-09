@@ -37,10 +37,14 @@ if (listOnly) { for (const f of all) console.log((SKIP[f] ? "skip  " : "run   ")
 function runOne(file) {
   return new Promise((done) => {
     const limit = (TIMEOUT[file] || 120) * 1000, t0 = Date.now(); let out = "", timedOut = false;
-    const ch = spawn(process.execPath, [file], { cwd: here, env: process.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const WIN = process.platform === "win32"; // Linux: own group, so a time-out stops the test AND what it started
+    const ch = spawn(process.execPath, [file], { cwd: here, env: process.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !WIN });
     ch.stdout.on("data", (d) => (out += d)); ch.stderr.on("data", (d) => (out += d));
+    // 2026-12-09 LIVE-CAUGHT in WSL: killing only the test left its children holding the output pipe, so "close" never
+    // came and the whole run hung for 90 minutes.
     const timer = setTimeout(() => { timedOut = true; // stop exactly this test and what it started, nothing else
-      if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(ch.pid), "/T", "/F"], { windowsHide: true }); else ch.kill("SIGKILL"); }, limit);
+      if (WIN) spawnSync("taskkill", ["/pid", String(ch.pid), "/T", "/F"], { windowsHide: true });
+      else { try { process.kill(-ch.pid, "SIGKILL"); } catch { try { ch.kill("SIGKILL"); } catch {} } } }, limit);
     ch.on("close", (code) => { clearTimeout(timer); done({ file, code, out, timedOut, secs: Math.round((Date.now() - t0) / 1000) }); });
     ch.on("error", (e) => { clearTimeout(timer); done({ file, code: 1, out: out + String(e), timedOut, secs: 0 }); });
   });

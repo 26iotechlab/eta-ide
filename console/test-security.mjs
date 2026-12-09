@@ -290,7 +290,7 @@ try {
 
       // path check through the real file routes
       const srvRoot = path.join(T, "proj", "app");
-      const f1 = await call("GET", "/api/file?ws=" + encodeURIComponent(srvRoot) + "&path=" + encodeURIComponent("..\\app-evil\\x.txt"));
+      const f1 = await call("GET", "/api/file?ws=" + encodeURIComponent(srvRoot) + "&path=" + encodeURIComponent(WIN ? "..\\app-evil\\x.txt" : "../app-evil/x.txt")); // on Linux "\" is a name character
       ok(f1.status === 404 && !f1.text.includes("SIBLING-SECRET") && /escapes workspace/.test(f1.text), "GET /api/file: sibling folder is refused", f1.text);
       const f2 = await call("PUT", "/api/file", {}, { ws: srvRoot, path: "../app-evil/planted.txt", content: "x" });
       ok(!fs.existsSync(path.join(T, "proj", "app-evil", "planted.txt")) && f2.status !== 200, "PUT /api/file: writing into the sibling folder is refused", f2.text);

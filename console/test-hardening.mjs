@@ -57,7 +57,8 @@ console.log("A. real engine: second run on the same folder answers 409");
     ok(ra.j?.status === "running", "the first run is still running (not disturbed by the refused one)", ra.j?.status);
     await sleep(1500); // state is saved 0.8 s after a change
     const stPath = path.join(home, ".eta-ide", `state-${PORT}.json`);
-    let parsed = null; try { parsed = JSON.parse(fs.readFileSync(stPath, "utf8")); } catch {}
+    // retry: a running run keeps saving; on Windows a read during the rename can fail for a moment (flaky 1 in 3, 2026-12-09)
+    let parsed = null; for (let i = 0; i < 5 && !parsed; i++) { try { parsed = JSON.parse(fs.readFileSync(stPath, "utf8")); } catch { await sleep(200); } }
     ok(parsed && Array.isArray(parsed.runs), "B: state file written by atomicWrite is whole JSON", stPath);
     const left = fs.readdirSync(path.join(home, ".eta-ide")).filter((f) => f.endsWith(".eta-tmp"));
     ok(left.length === 0, "B: no temporary files left next to the state and config files", left.join(", "));

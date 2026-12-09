@@ -17,7 +17,7 @@ you can undo any run with one click.
 Eta works with AI models on your own computer, so your code can stay on your machine. You can also connect a model
 from any major provider. There is no Eta account and no Eta subscription.
 
-> **Version 0.1.0** · Windows 10 and 11, 64-bit · Apache License 2.0
+> **Version 1.2.0** · Windows 10 and 11, 64-bit · Linux x86-64 · Apache License 2.0
 
 ## Why Eta IDE
 
@@ -120,6 +120,11 @@ multi-step coding tasks.
 
 The installer is not code-signed yet. If Windows shows "Windows protected your PC", click **More info**, then
 **Run anyway**. Only download Eta IDE from this page or from [26io.com](https://26io.com).
+
+**Linux:** download the `.deb` (Ubuntu, Debian, Mint) or the `.tar.gz` from the
+[Linux release](https://github.com/26iotechlab/eta-ide/releases/tag/v1.2.0-linux) and install it with
+`sudo apt install ./eta-ide_1.2.0_amd64.deb`. Needs Ubuntu 22.04 or newer (glibc 2.35) and `python3`. See
+[its release notes](RELEASE-NOTES-1.2.0-linux.md) for what was tested and what was not.
 
 ## Privacy
 

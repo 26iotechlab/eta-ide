@@ -38,6 +38,8 @@ import { beforeEdit, afterEdit, keepEdit, undoEdit } from "./editundo.mjs";
 import { encryptSecret, decryptSecret } from "./secrets.mjs";
 import { guardPath, isTrusted, setTrusted, trustState, projectCommands, TRUST_NOTICE, TRUST_CHANGED_NOTICE, directRunRefusal } from "./pathguard.mjs";
 import { atomicWrite } from "./atomicwrite.mjs";
+import "./pyshim.mjs"; // Linux: "python" works when only python3 exists (2026-12-09)
+import { killTree, killChildren } from "./terminal.mjs";
 import { redact } from "./redact.mjs";
 import { fileURLToPath as _toPath } from "url";
 const ENGINE_DIR_SELF = path.dirname(_toPath(import.meta.url));
@@ -539,7 +541,7 @@ function startShell(ws) {
   const cwd = ws || os.homedir();
   const proc = process.platform === "win32"
     ? cpSpawn("powershell.exe", ["-NoLogo"], { cwd, env: process.env, windowsHide: true })
-    : cpSpawn("bash", [], { cwd, env: process.env });
+    : cpSpawn("bash", [], { cwd, env: process.env, detached: true }); // own group: "stop" also stops what it started (2026-12-09)
   const tail = { buf: "" };
   const push = (d) => { const s = d.toString(); tail.buf = (tail.buf + s).slice(-4000); broadcast({ type: "term", id, data: s }); };
   proc.stdout.on("data", push);
@@ -552,6 +554,7 @@ function startShell(ws) {
 function interruptShell(id) {
   const s = shells.get(id); if (!s) return;
   const pid = s.proc.pid;
+  if (process.platform !== "win32") { killChildren(pid); return; } // Linux: through /proc (2026-12-09)
   exec(`powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }"`, { windowsHide: true }, () => {});
 }
 
@@ -1022,7 +1025,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && u.pathname === "/api/term/start") { const b = await body(req); return json(res, { id: startShell(b.ws) }); }
     if (req.method === "POST" && u.pathname === "/api/term/input") { const b = await body(req); const s = shells.get(b.id); if (!s) return json(res, { error: "no session" }, 404); try { s.proc.stdin.write(b.data); } catch {} return json(res, { ok: true }); }
     if (req.method === "POST" && u.pathname === "/api/term/interrupt") { const b = await body(req); interruptShell(b.id); return json(res, { ok: true }); }
-    if (req.method === "POST" && u.pathname === "/api/term/kill") { const b = await body(req); const s = shells.get(b.id); if (s) { try { exec(`taskkill /pid ${s.proc.pid} /T /F`, { windowsHide: true }, () => {}); } catch {} shells.delete(b.id); } return json(res, { ok: true }); }
+    if (req.method === "POST" && u.pathname === "/api/term/kill") { const b = await body(req); const s = shells.get(b.id); if (s) { killTree(s.proc.pid); shells.delete(b.id); } return json(res, { ok: true }); } // killTree: Windows taskkill /T, Linux the whole group (2026-12-09)
     if (req.method === "GET" && u.pathname === "/api/term/tail") { const s = shells.get(u.searchParams.get("id")); return json(res, s ? { tail: s.tail.buf } : { error: "no session" }, s ? 200 : 404); }
     if (req.method === "GET" && u.pathname === "/api/shot") {
       const ws = u.searchParams.get("ws"), p = u.searchParams.get("p");

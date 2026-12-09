@@ -393,7 +393,7 @@ export function classifyProbe({ status, stdout = "", stderr = "", error = null, 
     /No rule to make target|make: \*\*\*|undefined reference to|fatal error: [\w./-]+: No such file/,
     /LoadError|cannot load such file|Parse error:|PHP Fatal error:.*(?:Class|Failed opening)|Could not open input file/,
     /ModuleNotFoundError|ImportError|SyntaxError|IndentationError|can't open file/,
-    /is not recognized as an internal or external command|command not found/,
+    /is not recognized as an internal or external command|command not found|sh: \d+: [^\n:]+: not found/,
   ];
   for (const re of bad) { const m = re.exec(e); if (m) return { ok: false, why: `the program cannot start: ${e.split(/\r?\n/).filter((l) => re.test(l))[0]?.trim().slice(0, 200) || m[0]}` }; }
   return { ok: true };

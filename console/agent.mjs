@@ -32,6 +32,7 @@ import { decideVerdict, verdictText, FACT_KINDS, checkHintFor, crashesInChanged 
 import { isRefactorTask, oldCodeCopy, failedOnOld, pyTestNames } from "./oldcode.mjs";
 import { cappedStreamCall, speedNote, serverSpeed, progressCap } from "./cappedcall.mjs";
 import { rescueToolCall } from "./toolrescue.mjs";
+import "./pyshim.mjs"; // Linux: "python" works when only python3 exists (2026-12-09)
 import { redact } from "./redact.mjs"; // 2026-11-15c: write_file and edit_file land files with temp-file + rename
 import crypto from "crypto";
 import { exec, execFile, execFileSync, spawnSync } from "child_process";
@@ -1686,9 +1687,9 @@ async function _runRaw(root, command) {
   // A program that only stopped because it wanted keyboard input is NOT broken. LIVE-CAUGHT 2026-11-10: after a correct
   // answer the model ran `python -c "import greet"`, got EOFError from input(), saw COMMAND FAILED and "fixed" the user's
   // working greet.py. So no failure mark for that case, and a clear "do not change the code" note.
-  const onlyInput = r.waitedForInput && !/SyntaxError|NameError|ModuleNotFoundError|ImportError|ReferenceError|TypeError:|is not recognized|command not found/i.test(out);
+  const onlyInput = r.waitedForInput && !/SyntaxError|NameError|ModuleNotFoundError|ImportError|ReferenceError|TypeError:|is not recognized|command not found|sh: \d+: [^\n:]+: not found/i.test(out);
   if (onlyInput) return out + "\nNote: the program stopped only because it asked for keyboard input and nothing can type here. This is NOT a bug in the code: do not change the program for it. To give input, pipe it (echo Gokul | python greet.py) or pass an argument or a file.";
-  const crashed = r.code !== 0 || /Traceback \(most recent call last\)|SyntaxError|ReferenceError|TypeError:|NameError|ModuleNotFoundError|is not recognized as an internal|command not found/i.test(out);
+  const crashed = r.code !== 0 || /Traceback \(most recent call last\)|SyntaxError|ReferenceError|TypeError:|NameError|ModuleNotFoundError|is not recognized as an internal|command not found|sh: \d+: [^\n:]+: not found/i.test(out);
   return (crashed ? `⚠ COMMAND FAILED${r.code != null ? ` (exit ${r.code})` : ""} — you must fix this before finishing:\n` : "") + out;
 }
 
@@ -1711,7 +1712,7 @@ const cmdKey = (c) => String(c || "").replace(/\s+/g, " ").replace(/\.[\\/]/g, "
 // "ImportError while importing test module" / "ERROR collecting" frame around it.
 export function envMissing(out) {
   const s = String(out);
-  if (/is not recognized as an internal|command not found/i.test(s)) return true;
+  if (/is not recognized as an internal|command not found|sh: \d+: [^\n:]+: not found/i.test(s)) return true;
   if (!/No module named/i.test(s)) return false;
   return !/Traceback|ImportError while importing test module|ERROR collecting|errors? during collection/i.test(s);
 }
@@ -1902,6 +1903,22 @@ export function matchRegistryVram(entries, gpuName) {
   }
   return withMem.reduce((max, e) => Math.max(max, Number(e.qwMemorySize)), 0) || null;
 }
+// Linux (2026-12-09): no nvidia-smi = an AMD or Intel card (or none). The kernel lists every card in /sys/class/drm/cardN/
+// device/: "vendor" (0x1002 AMD, 0x8086 Intel, 0x10de NVIDIA) and, for AMD, "mem_info_vram_total" (exact bytes). Before
+// this, Linux had no fallback at all, so an AMD card was never seen. Pure, unit-testable: cards = [{ vendor, vramBytes }].
+export function pickLinuxGpu(cards, names = {}) {
+  const V = { "0x1002": "amd", "0x8086": "intel", "0x10de": "nvidia" };
+  const list = (cards || []).filter((c) => c && V[String(c.vendor).toLowerCase()]).map((c) => ({ vendor: V[String(c.vendor).toLowerCase()], vramBytes: Number(c.vramBytes) || 0 }));
+  if (!list.length) return null;
+  const best = list.sort((a, b) => b.vramBytes - a.vramBytes || (a.vendor === "intel") - (b.vendor === "intel"))[0];
+  const name = names[best.vendor] || { amd: "AMD Radeon graphics", intel: "Intel graphics", nvidia: "NVIDIA graphics" }[best.vendor];
+  return { name, vramGB: Math.round(best.vramBytes / 1073741824), vendor: best.vendor }; // Intel shares the main memory: 0
+}
+function readLinuxGpus(root = "/sys/class/drm") {
+  let dirs = []; try { dirs = fs.readdirSync(root).filter((d) => /^card\d+$/.test(d)); } catch { return []; }
+  return dirs.map((d) => { const r = (f) => { try { return fs.readFileSync(path.join(root, d, "device", f), "utf8").trim(); } catch { return ""; } };
+    return { vendor: r("vendor"), vramBytes: r("mem_info_vram_total") }; });
+}
 export async function detectHardware() {
   const ramGB = Math.round(os.totalmem() / 1e9);
   const cpus = os.cpus()?.length || 0;
@@ -1940,9 +1957,14 @@ export async function detectHardware() {
           const regBytes = matchRegistryVram(Array.isArray(parsed) ? parsed : [parsed], name);
           if (regBytes) bytes = regBytes;
         } catch { /* registry read failed — fall back to the (possibly capped) AdapterRAM estimate */ }
-        gpu = { name, vramGB: bytes ? Math.round(bytes / 1e9) : 0, vendor: classifyGpuVendor(name) };
+        gpu = { name, vramGB: bytes ? Math.round(bytes / 1073741824) : 0, vendor: classifyGpuVendor(name) };
       }
     } catch {}
+  }
+  if (!gpu && platform === "linux") { // AMD / Intel on Linux: the kernel's own list, plus the real name from lspci if it is there
+    const lp = await execP("lspci -mm 2>/dev/null | grep -Ei 'vga|3d|display'", 4000), names = {};
+    for (const l of lp.split("\n")) { const m = l.match(/"[^"]*"\s+"([^"]+)"\s+"([^"]+)"/); if (m) { const v = classifyGpuVendor(m[1]); if (v !== "other" && !names[v]) names[v] = `${m[1]} ${m[2]}`.replace(/\s+/g, " ").trim(); } }
+    gpu = pickLinuxGpu(readLinuxGpus(), names);
   }
   // Free space on the system drive — so we can warn before a multi-GB model download.
   let diskFreeGB = null;
@@ -4783,7 +4805,7 @@ export function isExpectedFailure(stepText, out, cmd = "") {
   // The command itself can say it is an error case: a name like "nonexistent", "missing", "invalid", an id like 999, or an empty "" argument.
   const cmdBad = /\b(nonexist\w*|missing|invalid|bogus|unknown|bad|wrong|no[_-]?such|does[_-]?not[_-]?exist)\b|(^|\s)999+(\s|$)|(^|\s)""(\s|$)/i.test(String(cmd || ""));
   if (!cmdBad && !/\b(reject\w*|invalid|error|non-?zero|should fail|fails?|unknown|already|bad input|refus\w*|not found|empty|missing|exit code)\b/i.test(step)) return false;
-  if (/Traceback|SyntaxError|IndentationError|ModuleNotFoundError|ImportError|NameError|AttributeError|TypeError|not recognized|command not found|No such file|can't open file|timed out/i.test(o)) return false;
+  if (/Traceback|SyntaxError|IndentationError|ModuleNotFoundError|ImportError|NameError|AttributeError|TypeError|not recognized|command not found|sh: \d+: [^\n:]+: not found|No such file|can't open file|timed out/i.test(o)) return false;
   return /\bError|\berror:|usage:|cannot|not found|already|invalid|must|rejected|EXIT_CODE=\s*[1-9]/i.test(o);
 }
 // TEST RUNNER CHOICE (2026-11-15, live-caught): the derived test command was always "python -m pytest", but a normal user PC has
@@ -8062,7 +8084,7 @@ export class Agent {
       try { await clearPyCache(this.root); } catch {}
       let out = String(await run(this.root, cmd)); lastRun = content;
       // a missing module or tool is the PC's problem, not the tests' (it used to be sent back as "the TESTS are wrong")
-      if (envMissing(out)) { envProblem = ((/No module named[^\n]*/.exec(out) || /[^\n]*(?:is not recognized as an internal|command not found)[^\n]*/.exec(out) || ["a needed tool is missing"])[0]).trim(); emit({ type: "log", text: `tests-of-existing: the tests cannot run on this PC (${cutText(envProblem, 120)}); not a fault of the tests, stopping` }); break; }
+      if (envMissing(out)) { envProblem = ((/No module named[^\n]*/.exec(out) || /[^\n]*(?:is not recognized as an internal|command not found|sh: \d+: [^\n:]+: not found)[^\n]*/.exec(out) || ["a needed tool is missing"])[0]).trim(); emit({ type: "log", text: `tests-of-existing: the tests cannot run on this PC (${cutText(envProblem, 120)}); not a fault of the tests, stopping` }); break; }
       if (!passed(out)) {
         // tests that fail on the REAL code are wrong tests (the source is the truth): plain code drops them by name and keeps the rest.
         // In add mode only new tests may be dropped: a kept test that fails now means the addition broke the file.
