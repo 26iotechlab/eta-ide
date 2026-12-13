@@ -11,7 +11,8 @@ export class EtaBrowserPanel {
 
   private constructor(private readonly panel: vscode.WebviewPanel) {
     panel.webview.onDidReceiveMessage((m) => {
-      if (m.type === "openExternal" && m.url) vscode.env.openExternal(vscode.Uri.parse(m.url));
+      // web addresses only (security 2026-12-13): a file: or app link handed to the system could start a program
+      if (m.type === "openExternal" && typeof m.url === "string" && /^https?:\/\//i.test(m.url)) vscode.env.openExternal(vscode.Uri.parse(m.url));
     });
     panel.onDidDispose(() => {
       if (EtaBrowserPanel.current === this) EtaBrowserPanel.current = undefined;
@@ -87,7 +88,8 @@ let hist = [], idx = -1;
 function normalize(u){
   u = (u || '').trim(); if (!u) return '';
   if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = (/^(localhost|127\\.|0\\.0\\.0\\.0|192\\.168\\.)/i.test(u) ? 'http://' : 'https://') + u;
-  return u;
+  return /^https?:\\/\\//i.test(u) ? u : ''; // web pages only (security 2026-12-13): no file:, javascript: or app links
+
 }
 function paint(){ back.disabled = idx <= 0; fwd.disabled = idx >= hist.length - 1; }
 function load(u){ start.style.display='none'; f.style.display='block'; f.src = u; urlBox.value = u; vs.setState({ hist, idx }); paint(); }

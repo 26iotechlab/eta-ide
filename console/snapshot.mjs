@@ -1,8 +1,12 @@
 // Private safety snapshots and Undo for agent runs (moved out of server.mjs so they can be tested on their own).
 import * as fs from "fs"; import * as fsp from "fs/promises"; import * as path from "path"; import { exec, execFile } from "child_process"; import * as os from "os";
+import { safeGitEnv } from "./gitsafe.mjs";
 const GIT = `git -c user.name="Eta IDE" -c user.email="eta@26io.local"`;
-function sh(cwd, cmd, timeout = 90000, extraEnv = null) {
-  return new Promise((res) => exec(cmd, { cwd, timeout, maxBuffer: 4 << 20, windowsHide: true, ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}) },
+// Every command here is a git call Eta makes by itself: all run in safe git mode (security 2026-12-13, gitsafe.mjs), so a
+// project's git settings (hooks, fsmonitor, filters) cannot start a program when Eta takes a snapshot or makes a worktree.
+async function sh(cwd, cmd, timeout = 90000, extraEnv = null) {
+  const env = { ...process.env, ...(await safeGitEnv(cwd)), ...(extraEnv || {}) };
+  return new Promise((res) => exec(cmd, { cwd, timeout, maxBuffer: 4 << 20, windowsHide: true, env },
     (err, so, se) => res({ ok: !err, out: ((so || "") + (se || "")).slice(-3000) })));
 }
 
@@ -96,7 +100,7 @@ export async function snapshotTree(ws, snap) {
   return /^[0-9a-f]{40}$/.test(t) ? t : null;
 }
 function gitRaw(cwd, args, encoding, done) {
-  execFile("git", args, { cwd, encoding, maxBuffer: 64 << 20, timeout: 60000, windowsHide: true }, (err, so, se) => done({ ok: !err, out: so, err: err ? (se || err.message) : "" }));
+  safeGitEnv(cwd).then((safe) => execFile("git", args, { cwd, encoding, maxBuffer: 64 << 20, timeout: 60000, windowsHide: true, env: { ...process.env, ...safe } }, (err, so, se) => done({ ok: !err, out: so, err: err ? (se || err.message) : "" })));
 }
 
 // ---- parallel agents: git worktree isolation ----

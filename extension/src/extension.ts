@@ -11,9 +11,15 @@ import * as http from "http";
 import { spawn, ChildProcess, execSync } from "child_process";
 import { EtaBrowserPanel } from "./browserPanel";
 import { ghostContext, worthAsking, cleanGhost, contextAround, applyReplacement, describeChange, stillSame } from "./editLogic";
+import { bridgeDenied } from "./bridgeGuard";
+import { randomBytes } from "crypto";
 
 const PORT = 8713; // dedicated port: never collides with the standalone app (8712)
 const LSP_PORT = PORT + 1; // 8714 — the extension's language-intelligence bridge
+// SESSION SECRET (security 2026-12-13): made fresh each time the IDE starts, given to the engine (ETA_TOKEN) and put in the
+// panel's address. The engine and the language bridge answer only callers that know it, so another program or another
+// Windows user on this PC, or a website showing the panel in a frame, gets nothing. It stays the same when the engine restarts.
+const ENGINE_TOKEN = randomBytes(24).toString("hex");
 let engine: ChildProcess | null = null;
 let lspServer: http.Server | null = null;
 let quitting = false;
@@ -32,7 +38,7 @@ function engineDir(context: vscode.ExtensionContext): string | null {
 function startEngine(context: vscode.ExtensionContext) {
   const dir = engineDir(context);
   if (!dir) { vscode.window.showErrorMessage("Eta: engine not found (set eta.enginePath to the console folder)."); return; }
-  const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1", PORT: String(PORT), ETA_LSP_BRIDGE: `http://127.0.0.1:${LSP_PORT}` };
+  const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1", PORT: String(PORT), ETA_LSP_BRIDGE: `http://127.0.0.1:${LSP_PORT}`, ETA_TOKEN: ENGINE_TOKEN };
   engine = spawn(process.execPath, [path.join(dir, "server.mjs")], { env, cwd: dir });
   engine.stdout?.on("data", (d) => console.log("[eta-engine] " + d));
   engine.stderr?.on("data", (d) => console.log("[eta-engine] " + d));
@@ -52,7 +58,7 @@ function killEngine() {
 function waitForEngine(tries = 60): Promise<boolean> {
   return new Promise((resolve) => {
     const ping = (left: number) => {
-      const req = http.get(`http://127.0.0.1:${PORT}/api/health`, (res) => { res.destroy(); resolve(true); });
+      const req = http.get(`http://127.0.0.1:${PORT}/api/health`, { headers: { "x-eta-token": ENGINE_TOKEN } }, (res) => { res.destroy(); resolve(true); });
       req.on("error", () => (left > 0 ? setTimeout(() => ping(left - 1), 400) : resolve(false)));
     };
     ping(tries);
@@ -65,7 +71,7 @@ function enginePost(pathname: string, payload: unknown, timeoutMs = 0, token?: v
   return new Promise((resolve, reject) => {
     const data = Buffer.from(JSON.stringify(payload));
     const req = http.request({ host: "127.0.0.1", port: PORT, path: pathname, method: "POST",
-      headers: { "content-type": "application/json", "content-length": data.length } }, (res) => {
+      headers: { "content-type": "application/json", "content-length": data.length, "x-eta-token": ENGINE_TOKEN } }, (res) => {
       let body = ""; res.setEncoding("utf8");
       res.on("data", (c) => (body += c));
       res.on("end", () => { try { resolve(JSON.parse(body || "{}")); } catch (e) { reject(e); } });
@@ -157,7 +163,7 @@ function frameHtml() {
   // whenever VS Code swaps the color theme — so the panel matches native chrome.
   return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src http://127.0.0.1:${PORT}; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
 <style>html,body{height:100%;margin:0;padding:0;background:var(--vscode-sideBar-background,#1e1e1e)}iframe{border:0;width:100%;height:100%;display:block}</style></head>
-<body><iframe id="f" src="http://127.0.0.1:${PORT}/?embed=1&ws=${encodeURIComponent(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || "")}"></iframe>
+<body><iframe id="f" src="http://127.0.0.1:${PORT}/?embed=1&ws=${encodeURIComponent(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || "")}&t=${ENGINE_TOKEN}"></iframe>
 <script>
 const api=acquireVsCodeApi(), f=document.getElementById("f");
 function readTheme(){
@@ -186,7 +192,7 @@ function readTheme(){
   }};
 }
 function push(){ try{ f.contentWindow.postMessage({etaTheme:readTheme()},"*"); }catch(e){} }
-window.addEventListener("message",e=>{ const d=e.data||{}; if(d.eta==="ready"){ push(); return; } if(d.eta){ api.postMessage(d); } });
+window.addEventListener("message",e=>{ if(e.source!==f.contentWindow) return; const d=e.data||{}; if(d.eta==="ready"){ push(); return; } if(d.eta){ api.postMessage(d); } });
 f.addEventListener("load",push);
 new MutationObserver(push).observe(document.documentElement,{attributes:true,attributeFilter:["style","class"]});
 new MutationObserver(push).observe(document.body,{attributes:true,attributeFilter:["class"]});
@@ -294,8 +300,10 @@ async function lspRename(rel: string, symbol: string, newName: string, nearLine?
 function startLspBridge() {
   if (lspServer) return;
   lspServer = http.createServer((req, res) => {
-    if (req.method !== "POST" || !req.url?.startsWith("/lsp")) { res.writeHead(404); res.end(); return; }
-    let body = ""; req.on("data", (c) => (body += c));
+    // SECURITY 2026-12-13: only the engine (secret + JSON, no browser headers) may use the bridge. See bridgeGuard.ts.
+    const denied = bridgeDenied(req, ENGINE_TOKEN, LSP_PORT);
+    if (denied) { res.writeHead(denied === "route" ? 404 : 403); res.end(); req.resume(); return; }
+    let body = ""; req.on("data", (c) => { body += c; if (body.length > 2_000_000) req.destroy(); });
     req.on("end", async () => {
       let out: any = {};
       try {

@@ -41,6 +41,7 @@ import { visualRank } from "./visualrag.mjs";
 import { buildDocx, buildXlsx, csvToRows, readDocx, readXlsx, readPdf, readEpub } from "./docgen.mjs";
 import { buildChartSvg } from "./charts.mjs";
 import { startMcp, mcpArgsHint } from "./mcp.mjs";
+import { safeGitEnv } from "./gitsafe.mjs";
 import { guardPath, isTrusted, trustState, projectCommands, TRUST_NOTICE, TRUST_CHANGED_NOTICE } from "./pathguard.mjs";
 import { lspAvailable, diagnostics as lspDiagnostics, definition as lspDefinition, references as lspReferences, hover as lspHover, rename as lspRename, errorsOnly, fmtDiagnostics } from "./lsp.mjs";
 import { moeSpecForModel, ensureHelperServer, ensureFimServer } from "./moe.mjs";
@@ -994,18 +995,18 @@ export async function fetchUrl(url, maxChars = 4000) {
 // Deterministic project "diary" — git provides it, the model doesn't guess. Kept SHORT and
 // selective so a small context window isn't flooded. All skip cleanly when not a git repo.
 export async function isGitRepo(root) {
-  try { const o = String(await run(root, "git rev-parse --is-inside-work-tree")); return /\btrue\b/.test(o) && !/COMMAND FAILED/.test(o); } catch { return false; }
+  try { const o = String(await run(root, "git rev-parse --is-inside-work-tree", await safeGitEnv(root))); return /\btrue\b/.test(o) && !/COMMAND FAILED/.test(o); } catch { return false; }
 }
 export async function gitRecentForFile(root, rel, n = 3) {
   try {
-    const o = String(await run(root, `git log -n ${n} --format="%h %ad %s" --date=short -- "${rel}"`));
+    const o = String(await run(root, `git log -n ${n} --format="%h %ad %s" --date=short -- "${rel}"`, await safeGitEnv(root)));
     if (/COMMAND FAILED/.test(o) || /\(no output\)/.test(o) || !o.trim()) return "";
     return o.trim().split("\n").filter((l) => /\w/.test(l)).slice(0, n).join("\n");
   } catch { return ""; }
 }
 export async function gitBlameLine(root, rel, line) {
   try {
-    const o = String(await run(root, `git blame -L ${line},${line} --porcelain "${rel}"`));
+    const o = String(await run(root, `git blame -L ${line},${line} --porcelain "${rel}"`, await safeGitEnv(root)));
     if (/COMMAND FAILED/.test(o) || !o.trim()) return "";
     const hash = (o.match(/^([0-9a-f]{7,40})\s/) || [])[1] || "";
     const summary = (o.match(/^summary (.+)$/m) || [])[1] || "";
@@ -1142,10 +1143,14 @@ ${g}`); continue; } }
         slug = base; let i = 2;
         while (reg[slug] && reg[slug].path !== srcRel) slug = `${base}-${i++}`;
       }
-      reg[slug] = { path: srcRel, title, publishedAt: new Date().toISOString() };
+      // security 2026-12-13: each page gets its own random key, and the link carries it. Without the key (or the IDE's
+      // session secret) the engine does not serve the page, so another program or user on this PC cannot read it.
+      // Re-publishing keeps the key, so the link stays the same.
+      const key = reg[slug] && /^[0-9a-f]{32}$/.test(String(reg[slug].key || "")) ? reg[slug].key : crypto.randomBytes(16).toString("hex");
+      reg[slug] = { path: srcRel, title, publishedAt: new Date().toISOString(), key };
       await fs.mkdir(path.dirname(regPath), { recursive: true });
       await fs.writeFile(regPath, JSON.stringify(reg, null, 2), "utf8");
-      const url = `http://127.0.0.1:${ctx.enginePort || 8710}/artifacts/${encodeURIComponent(slug)}?ws=${encodeURIComponent(root)}`;
+      const url = `http://127.0.0.1:${ctx.enginePort || 8710}/artifacts/${encodeURIComponent(slug)}?ws=${encodeURIComponent(root)}&k=${key}`;
       log(`publish_artifact ${srcRel} -> ${url}`);
       return `Published as an artifact: ${url} — open it in a browser. Editing ${args.path} and calling publish_artifact again updates the SAME link.`;
     }
@@ -1233,7 +1238,9 @@ ${g}`); continue; } }
       const gate = await commandGate(cmd, root, ctx, approve);
       if (gate.refuse) { log(`policy: ${gate.refuse.split("\n")[0]}`); return gate.refuse; }
       if (!gate.approved && !ctx.autoApprove && /\b(rm\s)/.test(cmd) && !(await approve("Run git", cmd))) return "User rejected.";
-      log(`$ ${cmd}`); return await run(root, cmd);
+      // security 2026-12-13: in a folder the user did not trust, the project's own git settings may not start programs
+      // (hooks, fsmonitor, filters, diff viewers; see gitsafe.mjs). In a trusted folder git behaves as usual (hooks run).
+      log(`$ ${cmd}`); return await run(root, cmd, ctx.trusted ? null : await safeGitEnv(root));
     }
     if (name === "make_qr") {
       if (!args.text || !args.output) return "Error: 'text' and 'output' are required.";
@@ -1327,13 +1334,16 @@ ${g}`); continue; } }
       { const g = guardCommand(cmd, cloud); if (g) { log(`cloudguard: ${cmd}`); return g; } }
       const gate = await commandGate(cmd, root, ctx, approve);
       if (gate.refuse) { log(`policy: ${gate.refuse.split("\n")[0]}`); return gate.refuse; }
+      // SECURITY 2026-12-13: the user's OK comes BEFORE any start. Before, start_process and "server" commands ran at once,
+      // even with "ask before commands" on, so a model (or a prompt hidden in a project file) could pick start_process to skip the question.
+      const bg = name === "start_process" || gate.level === "server";
+      if (!gate.approved && !ctx.autoApprove && !(await approve(bg ? "Start a program that keeps running" : "Run command", cmd))) return "User rejected.";
       // A server/watcher never finishes: run it in the background even if the model chose run_command.
-      if (name === "start_process" || gate.level === "server") {
+      if (bg) {
         log(`$ ${cmd}  (background)`);
         const r = await startProcess(root, cmd, { owner: root });
         return (name === "run_command" ? "This command keeps running, so Eta started it in the background instead of waiting.\n" : "") + r.text;
       }
-      if (!gate.approved && !ctx.autoApprove && !(await approve("Run command", cmd))) return "User rejected.";
       log(`$ ${cmd}`); return await run(root, cmd);
     }
     if (name === "read_process") return readProcess(args.id);
@@ -1662,13 +1672,13 @@ async function commandGate(cmd, root, ctx, approve) {
 // test run counts toward the best state (before, only the late regression gate recorded one, and the drafts before it were lost).
 const _testTaps = new Map();
 const _tapKey = (root) => { try { return path.resolve(String(root || "")).toLowerCase(); } catch { return String(root || ""); } };
-async function run(root, command) {
-  const out = await _runRaw(root, command);
+async function run(root, command, extraEnv = null) {
+  const out = await _runRaw(root, command, extraEnv);
   try { const tap = _testTaps.get(_tapKey(root)); if (tap) await tap(command, out); } catch {}
   return out;
 }
 export const gate1TestHooks = { run: (root, command) => run(root, command), taps: _testTaps, tapKey: _tapKey }; // for test-gate1.mjs only
-async function _runRaw(root, command) {
+async function _runRaw(root, command, extraEnv = null) {
   if (process.platform === "win32") {
     if (/\/mnt\/|\bwsl\b|\bsudo\b|apt-get|\bbash /i.test(command))
       return `⚠ COMMAND FAILED — that is a Linux/WSL command; this machine is plain Windows. Use e.g. "python file.py" directly.`;
@@ -1676,7 +1686,7 @@ async function _runRaw(root, command) {
   }
   // terminal.mjs runner: no keyboard input (prompts end at once), quiet settings, whole process tree stopped on timeout,
   // output cleaned and cut to start + end.
-  const r = await runShell(root, command, { adopt: true, owner: root });
+  const r = await runShell(root, command, { adopt: true, owner: root, extraEnv });
   if (r.adopted) return "This command keeps running (it is a server), so Eta left it running in the background instead of waiting.\n" + r.adopted;
   const out = cleanOutput(r.out) || "(no output)";
   if (r.timedOut) {
@@ -9050,7 +9060,7 @@ What ${t} checks (${d.shown} of ${d.total} tests listed; read_file the file for 
     try { const e = await fs.readdir(this.root, { withFileTypes: true }); rootList = e.filter((x) => !["node_modules", ".git", ".eta"].includes(x.name)).map((x) => x.isDirectory() ? x.name + "/" : x.name).join(", ") || "(empty)"; } catch {}
     const ctx = {
       root: this.root, autoApprove: this.autoApprove, files: this.files,
-      enginePort: this.enginePort, task,
+      enginePort: this.enginePort, task, trusted: this.trusted, // git tool: the project's own git programs run only in a trusted folder
       log: (x) => emit({ type: "log", text: x }), approve,
       // small fast judge for the knowledge review loop (memory model, short reply)
       judge: (p) => this.eta.ask(p, this.memModel, 200),

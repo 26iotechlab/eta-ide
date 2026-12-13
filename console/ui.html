@@ -1303,6 +1303,15 @@ html.embed #agpill:not(.on){display:none}
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => (s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+// SESSION SECRET (security 2026-12-13): the IDE puts a fresh secret in this page's address (?t=...). Every call back to the
+// engine carries it: fetch() as a header, the event stream and images (which cannot send headers) as ?t=. See server.mjs tokenOk.
+const ETA_T = new URLSearchParams(location.search).get("t") || "";
+const withT = u => { const s=String(u); if(!ETA_T||!s.startsWith("/")||s.startsWith("//")) return s; return s+(s.includes("?")?"&":"?")+"t="+encodeURIComponent(ETA_T); };
+if(ETA_T){
+  const _fetch=window.fetch.bind(window);
+  window.fetch=(u,o)=>{ if(typeof u==="string"&&u.startsWith("/")&&!u.startsWith("//")){ o=Object.assign({},o); const h=new Headers(o.headers||{}); h.set("x-eta-token",ETA_T); o.headers=h; } return _fetch(u,o); };
+  const _ES=window.EventSource; window.EventSource=function(u,c){ return new _ES(withT(u),c); };
+}
 // Embedded mode (inside the VS Code / VSCodium fork): the host provides window
 // chrome + the workspace, so hide our own title bar and take the folder from ?ws.
 const QP = new URLSearchParams(location.search);
@@ -2182,7 +2191,7 @@ function taskEvent(m, replay){
   if(m.type==="agent"){ U0.role=m.role; if(U0.lastRole===m.role) return; U0.lastRole=m.role; const t={planner:"Planning",executor:"Working",reviewer:"Reviewing",memory:"Saving notes",browser:"Opening in browser",regression:"Running project tests",critic:"Checking the work",grounding:"Reading the code",debugger:"Debugging",analyst:"Understanding the task"}[m.role]||""; if(!t) return; wline(id,esc(t),"whead "+m.role); }
   else if(m.type==="browser"){
     const d=wline(id,(m.ok?"✓ "+esc(m.file)+" — page loads, console clean":"✗ "+esc(m.file)+" — real browser errors:\n"+(m.errors||[]).map(esc).join("\n")),"wrev "+(m.ok?"ok":"no"));
-    if(m.shot){ const img=document.createElement("img"); img.className="wshot"; img.src="/api/shot?ws="+encodeURIComponent(WS)+"&p="+encodeURIComponent(m.shot); img.title="click to open full size"; img.onclick=()=>window.open(img.src,"_blank"); d.appendChild(img); }
+    if(m.shot){ const img=document.createElement("img"); img.className="wshot"; img.src=withT("/api/shot?ws="+encodeURIComponent(WS)+"&p="+encodeURIComponent(m.shot)); img.title="click to open full size"; img.onclick=()=>window.open(img.src,"_blank"); d.appendChild(img); }
   }
   else if(m.type==="plan"){
     // a second plan event (the plan was edited) replaces the first block in place: the plan is shown once
@@ -2268,7 +2277,7 @@ function taskEvent(m, replay){
     { const pc=wline(id,'<div class="hkdim">Loading the proof card…</div>',"proofcard hkbox"); showProof(id,pc); pc.style.display="none"; proofCardEl[id]=pc; }
     { const row=wline(id,(m.canRevert?'<button type="button" class="btn g wrv">Review changes</button><button type="button" class="btn g wmore" aria-expanded="false">More</button><span class="wmorebox" style="display:none"><button type="button" class="btn g wwt">View walkthrough</button><button type="button" class="btn g wsv">Go back to a step</button><button type="button" class="btn g wrt">Revert this run</button></span>':'<button type="button" class="btn g wwt">View walkthrough</button>'),"wactions");
       const out=wline(id,'',"wactout");
-      row.querySelector(".wwt").onclick=()=>window.open("/api/walkthrough?format=html&id="+id,"_blank");
+      row.querySelector(".wwt").onclick=()=>window.open(withT("/api/walkthrough?format=html&id="+id),"_blank");
       { const mb=row.querySelector(".wmore"); if(mb) mb.onclick=()=>{ const bx=row.querySelector(".wmorebox"), open=bx.style.display==="none"; bx.style.display=open?"inline":"none"; mb.setAttribute("aria-expanded",open?"true":"false"); mb.textContent=open?"Less":"More"; const pcx=proofCardEl[id]; if(pcx) pcx.style.display=open?"":"none"; }; }
       if(m.canRevert){ row.querySelector(".wrv").onclick=()=>reviewChanges(id,out); const sv=out; row.querySelector(".wsv").onclick=()=>showSteps(id,sv); row.querySelector(".wrt").onclick=(ev)=>undoRun(id,ev.target); } } }
   else if(m.type==="approval"){ const d=wline(id,'<b>Approve: '+esc(m.title)+'</b><pre>'+esc(m.detail)+'</pre><button class="btn" data-ok="1">Approve</button> <button class="btn g" data-ok="0">Reject</button>',"wappr"); d.querySelectorAll("button").forEach(b=>b.onclick=()=>{ fetch("/api/approve",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({id:m.id,ok:b.dataset.ok==="1"})}); d.querySelectorAll("button").forEach(x=>x.disabled=true); }); }
@@ -2430,7 +2439,7 @@ async function updateSlash(){
   m.innerHTML=items.map(it=>{
     if(it.kind==="file") return `<div class="slashitem" data-k="file" data-n="${esc(it.name)}" style="padding:6px 9px;border-radius:7px;cursor:pointer"><div style="font:600 12.5px var(--mono,monospace);color:var(--accent,#919191);word-break:break-all">@${esc(it.name)}<span style="font-size:9.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--txt2,#8a8a8a);border:1px solid var(--border,#171717);border-radius:4px;padding:1px 4px;margin-left:6px">file</span></div></div>`;
     const tag=(it.kind==="skill"||it.kind==="agent")?`<span style="font-size:9.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--txt2,#8a8a8a);border:1px solid var(--border,#171717);border-radius:4px;padding:1px 4px;margin-left:6px">${it.kind}</span>`:"";
-    return `<div class="slashitem" data-n="${it.name}" style="padding:7px 9px;border-radius:7px;cursor:pointer"><div style="font:600 12.5px var(--mono,monospace);color:var(--accent,#919191)">${isAt?"@":"/"}${it.name}${tag}</div><div style="font-size:11.5px;color:var(--txt2,#8a8a8a);margin-top:1px">${(it.description||"").replace(/</g,"&lt;")}${it.kind==="skill"?" — type your task after the name to run it with this skill forced in":it.kind==="agent"?" — type your task after the name":""}</div></div>`;
+    return `<div class="slashitem" data-n="${esc(String(it.name||""))}" style="padding:7px 9px;border-radius:7px;cursor:pointer"><div style="font:600 12.5px var(--mono,monospace);color:var(--accent,#919191)">${isAt?"@":"/"}${esc(String(it.name||""))}${tag}</div><div style="font-size:11.5px;color:var(--txt2,#8a8a8a);margin-top:1px">${esc(String(it.description||""))}${it.kind==="skill"?" — type your task after the name to run it with this skill forced in":it.kind==="agent"?" — type your task after the name":""}</div></div>`;
   }).join("");
   m.querySelectorAll(".slashitem").forEach(el=>{ el.onmouseenter=()=>el.style.background="var(--card,#111111)"; el.onmouseleave=()=>el.style.background=""; el.onclick=()=>{
     if(el.dataset.k==="file"){ // put the file in place of the typed "@text" and keep the rest of the message
@@ -2649,7 +2658,7 @@ function renderManager(){
       '<div class=mgr-live>'+(a.lines.slice(-12).map(x=>esc(noEmoji(x))).join("\n")||"…")+'</div>'+conflictNote+
       '<div class=acts>'+acts+'</div>';
     const doMerge=async(e,strategy)=>{ e.target.disabled=true; e.target.textContent="merging…"; const d=await(await fetch("/api/merge",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({runId:r.id,strategy})})).json(); if(d.conflict) uiAlert("Still conflicts on: "+((d.files||[]).join(", ")||r.branch)+". Pick a version to keep, or discard."); loadTree(); };
-    const wt=card.querySelector(".wwt"); if(wt) wt.onclick=()=>window.open("/api/walkthrough?format=html&id="+r.id,"_blank");
+    const wt=card.querySelector(".wwt"); if(wt) wt.onclick=()=>window.open(withT("/api/walkthrough?format=html&id="+r.id),"_blank");
     const mg=card.querySelector(".wmerge"); if(mg) mg.onclick=(e)=>doMerge(e);
     const th=card.querySelector(".wtheirs"); if(th) th.onclick=(e)=>doMerge(e,"theirs");
     const ou=card.querySelector(".wours"); if(ou) ou.onclick=(e)=>doMerge(e,"ours");

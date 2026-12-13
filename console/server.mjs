@@ -4,7 +4,7 @@
 // Reviewer). Pure Node (http + SSE), no deps. Brain = ./agent.mjs (local Eta/Ollama).
 import http from "http";
 import crypto from "crypto";
-import { readFileSync } from "fs";
+import { readFileSync, writeFileSync, mkdirSync, unlinkSync } from "fs";
 import * as fs from "fs";
 import * as fsp from "fs/promises";
 import * as path from "path";
@@ -41,6 +41,9 @@ import { atomicWrite } from "./atomicwrite.mjs";
 import "./pyshim.mjs"; // Linux: "python" works when only python3 exists (2026-12-09)
 import { killTree, killChildren } from "./terminal.mjs";
 import { redact } from "./redact.mjs";
+import { safeRefName, runArgs } from "./gitref.mjs";
+import { projectPushRisks } from "./gitsafe.mjs";
+import { randomBytes, timingSafeEqual } from "crypto";
 import { fileURLToPath as _toPath } from "url";
 const ENGINE_DIR_SELF = path.dirname(_toPath(import.meta.url));
 
@@ -289,7 +292,7 @@ a{color:#4c9aff}ul{padding-left:22px}</style></head>
 function walkthroughHtml(w) {
   const dur = w.durationMs > 0 ? Math.round(w.durationMs / 1000) + "s" : "";
   const badge = { done: "#2dd4bf", error: "#f87171", cancelled: "#fbbf24", running: "#22d3ee" }[w.status] || "#888";
-  const shot = (b) => b.shot ? `<img src="/api/shot?ws=${encodeURIComponent(w.workspace)}&p=${encodeURIComponent(b.shot)}" style="max-width:100%;border-radius:8px;border:1px solid #2b2b2b;margin-top:8px">` : "";
+  const shot = (b) => b.shot ? `<img src="/api/shot?ws=${encodeURIComponent(w.workspace)}&p=${encodeURIComponent(b.shot)}${ENGINE_TOKEN ? "&amp;t=" + encodeURIComponent(ENGINE_TOKEN) : ""}" style="max-width:100%;border-radius:8px;border:1px solid #2b2b2b;margin-top:8px">` : "";
   return `<!doctype html><html><head><meta charset=utf-8><title>Walkthrough — ${esc(w.task).slice(0, 50)}</title>
 <style>body{margin:0;background:#0d0d0d;color:#ccc;font:14px/1.6 "Segoe UI",system-ui,sans-serif;padding:28px 20px}
 .wrap{max-width:820px;margin:0 auto}h1{font-size:19px;color:#e8e8e8;margin:0 0 4px}
@@ -649,7 +652,29 @@ const UNTRUSTED_PAGE_HEADERS = {
   "x-content-type-options": "nosniff",
 };
 const OWN_ORIGINS = () => new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
+// SESSION SECRET (security 2026-12-13). The checks above stop websites, but NOT another program or another Windows user on
+// this PC: they send no Origin header, so they could run terminal commands as this user. They also let a foreign website show
+// the panel inside its own page (to trick clicks). The IDE now starts the engine with a fresh random secret (ETA_TOKEN) and puts
+// it in the panel's address; every request must carry it (header x-eta-token, or ?t= where a header is impossible: the page
+// itself, the event stream, images). The secret is also written to a file in the user's own home folder for the ACP bridge.
+// Without ETA_TOKEN (tests, dev runs) nothing changes. Open without the secret: /vendor (the public libraries that ship
+// inside Eta, no user data) and /artifacts (pages the agent published: each needs its own page key k=, see the route).
+const ENGINE_TOKEN = String(process.env.ETA_TOKEN || "");
+const TOKEN_FILE =path.join(os.homedir(), ".eta-ide", `engine-token-${PORT}`);
+if (ENGINE_TOKEN) {
+  try { mkdirSync(path.dirname(TOKEN_FILE), { recursive: true }); writeFileSync(TOKEN_FILE, ENGINE_TOKEN, { encoding: "utf8", mode: 0o600 }); } catch {}
+  process.on("exit", () => { try { if (readFileSync(TOKEN_FILE, "utf8") === ENGINE_TOKEN) unlinkSync(TOKEN_FILE); } catch {} });
+}
+function tokenOk(req) {
+  if (!ENGINE_TOKEN) return true;
+  let got = String(req.headers["x-eta-token"] || "");
+  if (!got) { try { got = new URL(req.url, "http://x").searchParams.get("t") || ""; } catch {} }
+  const a = Buffer.from(got), b = Buffer.from(ENGINE_TOKEN);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 function accessDenied(req) {
+  if (ENGINE_TOKEN && req.method === "GET" && /^\/(vendor|artifacts)\//.test(String(req.url || ""))) { /* public, see above */ }
+  else if (!tokenOk(req)) return "secret";
   const host = String(req.headers.host || "").toLowerCase();
   if (host && !OWN_ORIGINS().has("http://" + host)) return "host";
   const origin = req.headers.origin;
@@ -673,8 +698,15 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && /^\/api\/(chat|message|spawn|spawn-many)$/.test(u.pathname) && host.isHostedProvider(provider)) { try { await host.wake(); } catch {} }
     if (req.method === "GET" && u.pathname === "/") {
       // standalone app = the Agent Manager; the VS Code fork embeds the agent panel with ?embed=1
-      res.writeHead(200, { "content-type": "text/html" });
-      return res.end(u.searchParams.get("embed") ? html() : managerHtml());
+      // SCRIPT RULE (security 2026-12-13): the panel shows text from projects, the model and the web. If any of it ever
+      // reaches the page as HTML (one missed escape: a skill folder named "<img onerror=...>" did on Linux), the browser
+      // must still refuse to run it. Only our own files (/vendor) and the page's own inline script (marked with a fresh
+      // nonce) may run. Inline style stays allowed: the page uses style="" everywhere and style cannot run code.
+      const nonce = randomBytes(18).toString("base64");
+      const page = (u.searchParams.get("embed") ? html() : managerHtml()).replace(/<script>/g, `<script nonce="${nonce}">`);
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+        "content-security-policy": `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'` });
+      return res.end(page);
     }
     if (req.method === "GET" && u.pathname.startsWith("/vendor/")) {
       const rel = u.pathname.slice(8).replace(/\.\./g, "");
@@ -687,6 +719,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === "/events") {
       // live-only stream — initial state comes from GET /api/history (persistence)
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      res.flushHeaders(); // the page learns at once that the stream is open (before: only at the first event or the 30 s ping)
       clients.add(res);
       // "still here" every 30 s: a quiet stream (the agent waiting for the user) must not be closed by a client or proxy timeout
       const hb = setInterval(() => { try { res.write(": ping\n\n"); } catch {} }, 30000); req.on("close", () => clearInterval(hb));
@@ -790,7 +823,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && u.pathname === "/api/run") { const r = runs.get(u.searchParams.get("id")); return json(res, r ? { status: r.status, outcome: r.outcome || "", verdict: r.verdict || "", files: [...r.files], warnings: r.warnings || [], events: r.events } : { error: "not found" }, r ? 200 : 404); }
     if (req.method === "GET" && u.pathname === "/api/walkthrough") {
       const r = runs.get(u.searchParams.get("id")); if (!r) return json(res, { error: "not found" }, 404);
-      if (u.searchParams.get("format") === "html") { res.writeHead(200, { "content-type": "text/html", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'", "x-content-type-options": "nosniff" }); return res.end(walkthroughHtml(walkthrough(r))); } // our own page built from run text: no script may ever run in it (not sandboxed: its screenshots load from /api/shot)
+      if (u.searchParams.get("format") === "html") { res.writeHead(200, { "content-type": "text/html", "content-security-policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" }); return res.end(walkthroughHtml(walkthrough(r))); } // our own page built from run text: no script may ever run in it (not sandboxed: its screenshots load from /api/shot)
       return json(res, walkthrough(r));
     }
     // D4: the extension tells us what the editor shows (open file, cursor, errors); kept in memory only, newest wins
@@ -820,8 +853,10 @@ const server = http.createServer(async (req, res) => {
     // ---- git diff view (wraps the git already used for snapshots/worktrees) ----
     if (req.method === "GET" && u.pathname === "/api/git/diff") {
       const ws = u.searchParams.get("ws"); if (!ws) return json(res, { error: "ws required" }, 400);
-      if (!(await sh(ws, "git rev-parse --is-inside-work-tree")).ok) return json(res, { git: false, diff: "", staged: "", status: "", branch: "" });
-      const [d1, d2, st, br] = await Promise.all([sh(ws, "git diff"), sh(ws, "git diff --staged"), sh(ws, "git status --short"), sh(ws, "git rev-parse --abbrev-ref HEAD")]);
+      // safe git mode (gitsafe.mjs): opening the Changes view of a downloaded project must not start its git programs
+      const g = (args) => runArgs(ws, "git", args);
+      if (!(await g(["rev-parse", "--is-inside-work-tree"])).ok) return json(res, { git: false, diff: "", staged: "", status: "", branch: "" });
+      const [d1, d2, st, br] = await Promise.all([g(["diff"]), g(["diff", "--staged"]), g(["status", "--short"]), g(["rev-parse", "--abbrev-ref", "HEAD"])]);
       return json(res, { git: true, diff: d1.out || "", staged: d2.out || "", status: st.out || "", branch: (br.out || "").trim() });
     }
     // ---- dependency graph: a file's imports + importedBy (blast radius), or the whole graph ----
@@ -835,30 +870,44 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && u.pathname === "/api/pr") {
       const b = await body(req); const ws = b.ws;
       if (!ws) return json(res, { error: "ws required" }, 400);
-      if (!(await sh(ws, "git rev-parse --is-inside-work-tree")).ok) return json(res, { error: "This folder is not a git repository." }, 400);
+      if (!(await runArgs(ws, "git", ["rev-parse", "--is-inside-work-tree"])).ok) return json(res, { error: "This folder is not a git repository." }, 400);
       if (!(await sh(ws, "gh --version")).ok) return json(res, { error: "GitHub CLI (gh) isn't installed. Get it at cli.github.com, run `gh auth login`, then try again." }, 400);
       if (!(await sh(ws, "gh auth status")).ok) return json(res, { error: "Not signed in to GitHub. Open a terminal, run `gh auth login`, then try again." }, 400);
-      // base branch (origin's default), then ensure we're on a feature branch
-      const base = (b.base || "").trim() || ((await sh(ws, "git symbolic-ref refs/remotes/origin/HEAD")).out.trim().split("/").pop()) || "main";
-      let branch = (await sh(ws, "git rev-parse --abbrev-ref HEAD")).out.trim();
+      // SECURITY 2026-12-13: branch names come from the project's git data (a downloaded repo picks them) and could hold
+      // command characters ("x&mkdir,a"). Only plain names are used, and git/gh get an argument list, never a shell line.
+      const G = ["-c", "user.name=Eta IDE", "-c", "user.email=eta@26io.local"];
+      // SECURITY 2026-12-13 (gitsafe.mjs): in a folder the user did not trust, git runs in safe mode (the project's hooks,
+      // filters and fsmonitor start nothing), and a push is refused when the PROJECT's own git settings name a program that
+      // git would start while talking to the server (credential helper, ssh command, ...). A trusted folder works as before.
+      const trusted = isTrusted(ws);
+      if (!trusted) {
+        const risks = await projectPushRisks(ws);
+        if (risks.length) return json(res, { error: `This project's own git settings name a program that git would start during the push (${risks.slice(0, 3).join(", ")}). Eta does not push this folder for you. Check .git/config, then push from a terminal, or trust the folder in Eta first.` }, 400);
+      }
+      const GA = (args) => runArgs(ws, "git", args, 90000, { trusted });
+      const rawBase = (b.base || "").trim() || ((await GA(["symbolic-ref", "refs/remotes/origin/HEAD"])).out.trim().split("/").pop()) || "main";
+      const base = safeRefName(rawBase);
+      if (!base) return json(res, { error: "The base branch name has characters Eta does not pass to git. Rename the branch (letters, digits, . _ / - only)." }, 400);
+      let branch = (await GA(["rev-parse", "--abbrev-ref", "HEAD"])).out.trim();
       if (!branch || /^(main|master|HEAD)$/.test(branch)) {
         branch = "eta/pr-" + Date.now().toString(36);
-        const co = await sh(ws, `${GIT} checkout -b ${branch}`);
+        const co = await GA([...G, "checkout", "-b", branch]);
         if (!co.ok) return json(res, { error: "Couldn't create a branch: " + co.out.slice(-200) }, 400);
       }
-      await sh(ws, `${GIT} add -A`);
-      if ((await sh(ws, "git status --short")).out.trim()) await sh(ws, `${GIT} commit --no-verify -m "eta: changes for pull request"`);
-      const push = await sh(ws, `git push -u origin ${branch}`);
+      if (!safeRefName(branch)) return json(res, { error: "This branch name has characters Eta does not pass to git. Rename the branch (letters, digits, . _ / - only) and try again." }, 400);
+      await GA([...G, "add", "-A"]);
+      if ((await GA(["status", "--short"])).out.trim()) await GA([...G, "commit", "--no-verify", "-m", "eta: changes for pull request"]);
+      const push = await GA(["push", "-u", "origin", branch]);
       if (!push.ok) return json(res, { error: "git push failed — check your remote and access:\n" + push.out.slice(-300) }, 400);
       let title = b.title, bodyText = b.body;
       if (!title) {
-        const diff = (await sh(ws, `git diff origin/${base}...${branch}`)).out || (await sh(ws, "git log -3 --stat")).out;
+        const diff = (await GA(["diff", `origin/${base}...${branch}`])).out || (await GA(["log", "-3", "--stat"])).out;
         const g = await generatePRText(diff); title = g.title; bodyText = bodyText || g.body;
       }
       const bf = path.join(os.tmpdir(), `eta-pr-${Date.now()}.md`);
       await fsp.writeFile(bf, bodyText || "Changes made with Eta IDE.", "utf8");
-      const safeTitle = String(title).replace(/["\r\n]/g, "").slice(0, 120) || "Update from Eta";
-      const pr = await sh(ws, `gh pr create --base ${base} --head ${branch} --title "${safeTitle}" --body-file "${bf}"`);
+      const safeTitle = String(title).replace(/[\r\n]/g, " ").slice(0, 120).trim() || "Update from Eta";
+      const pr = await runArgs(ws, "gh", ["pr", "create", "--base", base, "--head", branch, "--title", safeTitle, "--body-file", bf], 90000, { trusted });
       try { await fsp.unlink(bf); } catch {}
       const url = (pr.out.match(/https:\/\/github\.com\/\S+/) || [])[0] || null;
       return json(res, { ok: pr.ok && !!url, url, title: safeTitle, branch, base, detail: pr.out.slice(-400) });
@@ -1044,6 +1093,13 @@ const server = http.createServer(async (req, res) => {
       let reg; try { reg = JSON.parse(await fsp.readFile(path.join(ws, ".eta", "artifacts.json"), "utf8")); } catch { res.writeHead(404, { "content-type": "text/plain" }); return res.end("no artifacts published in this workspace"); }
       const entry = reg[slug];
       if (!entry) { res.writeHead(404, { "content-type": "text/plain" }); return res.end(`no artifact named "${slug}"`); }
+      // security 2026-12-13: served only with the page's own key (k=, in the link publish_artifact gives) or the IDE's session
+      // secret. A page saved before keys existed (or listed by a project in its own .eta/artifacts.json) has no valid key:
+      // it opens only from the IDE; publishing it again gives it a key.
+      const want = /^[0-9a-f]{32}$/.test(String(entry.key || "")) ? Buffer.from(entry.key) : null, got = Buffer.from(String(u.searchParams.get("k") || ""));
+      const keyOk = !!want && got.length === want.length && timingSafeEqual(got, want);
+      // (no session secret at all = a dev or test run: open, like every other route there)
+      if (!keyOk && !tokenOk(req)) { res.writeHead(403, { "content-type": "text/plain" }); return res.end("This page needs its full link (with its key). Ask the agent to publish it again to get a new link."); }
       let content; try { content = await fsp.readFile(safe(ws, entry.path), "utf8"); }
       catch { res.writeHead(404, { "content-type": "text/plain" }); return res.end("the published source file is missing"); }
       const html = /\.md$/i.test(entry.path) ? mdArtifactPage(content, entry.title) : content;
@@ -1078,12 +1134,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && u.pathname === "/api/memory") {
       const ws = u.searchParams.get("ws"); if (!ws) return json(res, { error: "ws required" }, 400);
       const dir = path.join(ws, ".eta", "brain"); let files = [];
-      try { for (const f of (await fsp.readdir(dir)).filter((f) => /^[w.-]+.md$/.test(f))) { const text = await fsp.readFile(path.join(dir, f), "utf8"); files.push({ file: f, bytes: text.length, text: text.slice(0, 60000) }); } } catch {}
+      try { for (const f of (await fsp.readdir(dir)).filter((f) => /^[\w.-]+\.md$/.test(f))) { const text = await fsp.readFile(path.join(dir, f), "utf8"); files.push({ file: f, bytes: text.length, text: text.slice(0, 60000) }); } } catch {}
       return json(res, { ok: true, files });
     }
     if (req.method === "POST" && u.pathname === "/api/memory") {
       const b = await body(req); if (!b.ws || typeof b.file !== "string" || typeof b.text !== "string") return json(res, { error: "ws, file and text required" }, 400);
-      if (!/^[w.-]+.md$/.test(b.file) || b.file.includes("..")) return json(res, { error: "file must be a simple .md name" }, 400);
+      if (!/^[\w.-]+\.md$/.test(b.file) || b.file.includes("..")) return json(res, { error: "file must be a simple .md name" }, 400);
       const dir = path.join(b.ws, ".eta", "brain"); await fsp.mkdir(dir, { recursive: true });
       if (b.text === "") { try { await fsp.unlink(path.join(dir, b.file)); } catch {} return json(res, { ok: true, deleted: true }); }
       await fsp.writeFile(path.join(dir, b.file), b.text, "utf8"); return json(res, { ok: true });

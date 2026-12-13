@@ -4037,7 +4037,7 @@ Body.`);
       let stepsInFlight = 0, sawOverlap = false;
       parAgent.execute = async (msgs) => {
         stepsInFlight++; if (stepsInFlight > 1) sawOverlap = true;
-        await new Promise((r) => setTimeout(r, 30));
+        await new Promise((r) => setTimeout(r, 300)); // 300 ms (was 30): on a busy PC the 2nd step can start more than 30 ms later (full suite 2026-12-13)
         stepsInFlight--;
         return msgs;
       };

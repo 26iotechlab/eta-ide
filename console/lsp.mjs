@@ -15,7 +15,8 @@ async function call(op, payload, timeoutMs = 6000) {
   try {
     const signal = typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined;
     const r = await fetch(base + "/lsp", {
-      method: "POST", headers: { "content-type": "application/json" },
+      // the IDE's bridge only answers callers that know the session secret (security 2026-12-13, extension.ts startLspBridge)
+      method: "POST", headers: { "content-type": "application/json", ...(process.env.ETA_TOKEN ? { "x-eta-token": process.env.ETA_TOKEN } : {}) },
       body: JSON.stringify({ op, ...payload }), signal,
     });
     if (!r.ok) return null;

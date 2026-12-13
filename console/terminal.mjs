@@ -247,11 +247,11 @@ export function timeoutFor(command) { return LONG.test(command) ? 300000 : 12000
 // adopt: a command that turns out to be a server (prints a local address or "listening" and keeps running) is not
 // waited on or killed: it is handed to the background list and the result says so. LIVE-CAUGHT 2026-11-10: the model ran
 // "node server.js" with run_command and waited the full 2 minutes (the name alone does not say "server").
-export function runShell(root, command, { timeoutMs, adopt = false, owner = root } = {}) {
+export function runShell(root, command, { timeoutMs, adopt = false, owner = root, extraEnv = null } = {}) {
   const limit = timeoutMs || timeoutFor(command);
   return new Promise((res) => {
     const t0 = Date.now(); let buf = "", done = false, timedOut = false, adoptT = null;
-    const p = spawn(command, { cwd: root, shell: true, env: childEnv(), windowsHide: true, detached: !WIN, stdio: ["pipe", "pipe", "pipe"] });
+    const p = spawn(command, { cwd: root, shell: true, env: extraEnv ? { ...childEnv(), ...extraEnv } : childEnv(), windowsHide: true, detached: !WIN, stdio: ["pipe", "pipe", "pipe"] });
     try { p.stdin.end(); } catch {} // no keyboard: a prompt gets "end of input" at once instead of waiting forever
     const tryAdopt = () => {
       if (done || !adopt || adoptT) return;

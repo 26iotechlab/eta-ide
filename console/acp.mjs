@@ -20,6 +20,9 @@ import https from "node:https";
 import readline from "node:readline";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
 
 export const PROTOCOL_VERSION = 1;
 export const DEFAULT_ENGINE_URL = "http://127.0.0.1:8713";
@@ -33,12 +36,21 @@ const TERMINAL_RUN = new Set(["done", "error", "cancelled"]);
 
 // ---------- small HTTP helpers (node:http, no extra headers: the engine refuses foreign Origin) ----------
 function client(u) { return u.protocol === "https:" ? https : http; }
+// SESSION SECRET (security 2026-12-13): the IDE's engine answers only callers that know its secret. The engine writes it to
+// ~/.eta-ide/engine-token-<port> (the user's own home folder). Read fresh on every call: a restarted engine has a new one.
+// ETA_ENGINE_TOKEN overrides. Never sent to an engine that is not on this PC.
+export function engineToken(u) {
+  if (process.env.ETA_ENGINE_TOKEN) return process.env.ETA_ENGINE_TOKEN;
+  if (!/^(127\.0\.0\.1|localhost|\[::1\])$/i.test(u.hostname)) return "";
+  try { return fs.readFileSync(path.join(os.homedir(), ".eta-ide", `engine-token-${u.port || (u.protocol === "https:" ? 443 : 80)}`), "utf8").trim(); } catch { return ""; }
+}
+const tokenHeader = (u) => { const t = engineToken(u); return t ? { "x-eta-token": t } : {}; };
 
 export function httpJson(base, method, path, body, timeoutMs = 15000) {
   return new Promise((resolve, reject) => {
     let u; try { u = new URL(path, base); } catch (e) { return reject(e); }
     const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
-    const req = client(u).request(u, { method, headers: data ? { "content-type": "application/json", "content-length": data.length } : {} }, (res) => {
+    const req = client(u).request(u, { method, headers: { ...(data ? { "content-type": "application/json", "content-length": data.length } : {}), ...tokenHeader(u) } }, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => {
@@ -61,7 +73,7 @@ export function openEvents(base, onEvent, onClose, timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     let u; try { u = new URL("/events", base); } catch (e) { return reject(e); }
     let settled = false, closed = false;
-    const req = client(u).get(u, { headers: { accept: "text/event-stream" } }, (res) => {
+    const req = client(u).get(u, { headers: { accept: "text/event-stream", ...tokenHeader(u) } }, (res) => {
       if (res.statusCode !== 200) { settled = true; res.resume(); req.destroy(); return reject(new Error(`event stream refused: HTTP ${res.statusCode}`)); }
       settled = true; req.setTimeout(0);
       res.setEncoding("utf8");
