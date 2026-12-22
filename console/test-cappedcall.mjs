@@ -1,5 +1,7 @@
 // AUDIT 2026-12-07: cappedcall.mjs - a model call can never be a silent wait. Fake stream functions, no model, no GPU.
 import { cappedStreamCall, speedNote, serverSpeed, progressCap } from "./cappedcall.mjs";
+// A steady clock for these timing checks: inside WSL the system clock was measured to jump about 2 s forward every 30 s (2026-12-22), which failed a random check.
+{ const base = Date.now() - performance.now(); Date.now = () => Math.round(base + performance.now()); }
 
 let pass = 0, fail = 0;
 const ok = (c, m, x) => { if (c) { pass++; console.log("PASS " + m); } else { fail++; console.log("FAIL " + m + (x !== undefined ? " " + JSON.stringify(x).slice(0, 400) : "")); } };

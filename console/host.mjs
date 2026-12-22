@@ -35,7 +35,7 @@ function colibriFit(hw, m) {
   if (ram < 6) return { level: "no", text: "Needs at least 6 GB of memory." };
   if (disk && disk < m.sizeGB + 3) return { level: "no", text: "Needs " + Math.ceil(m.sizeGB + 3) + " GB of free disk space." };
   if (vram >= 6) return { level: "fast", text: "Streams through your graphics card. Measured 15 words per second on a 12 GB card; other cards not measured." };
-  return { level: "ok", text: "Runs on the processor and reads from disk. About 2 to 3 words per second on a 6-core PC (measured). Needs a fast SSD." };
+  return { level: "ok", slow: true, text: "Runs on the processor and reads from disk. About 2 to 3 words per second on a 6-core PC (measured). Needs a fast SSD." };
 }
 export function fitFor(hw, m) {
   if (m.engine === "colibri") return colibriFit(hw, m);

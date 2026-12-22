@@ -102,7 +102,9 @@ else {
   put(root, "tests/test_old.py", "from calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n");
   put(root, "tests/test_new.py", "from calc import add, sub\n\ndef test_sub():\n    assert sub(3, 1) == 2\n"); // the agent's own new test: fails (sub is missing)
   put(root, "conftest.py", "import sys, os\nsys.path.insert(0, os.path.dirname(__file__))\n");
-  const sh = (c) => { try { const out = execFileSync(process.platform === "win32" ? "cmd" : "sh", process.platform === "win32" ? ["/c", c] : ["-c", c], { cwd: root, stdio: "pipe", timeout: 120000 }).toString(); return Promise.resolve({ ok: true, out }); } catch (e) { return Promise.resolve({ ok: false, out: String(e.stdout || "") + String(e.stderr || "") }); } };
+  // calc.py changes twice within one second and keeps its size, so Python would reuse its saved copy of the old code (measured on Linux 2026-12-22: 15 of 25 runs). Eta clears that cache after its own edits.
+  const env = { ...process.env, PYTHONDONTWRITEBYTECODE: "1" };
+  const sh = (c) => { try { const out = execFileSync(process.platform === "win32" ? "cmd" : "sh", process.platform === "win32" ? ["/c", c] : ["-c", c], { cwd: root, env, stdio: "pipe", timeout: 120000 }).toString(); return Promise.resolve({ ok: true, out }); } catch (e) { return Promise.resolve({ ok: false, out: String(e.stdout || "") + String(e.stderr || "") }); } };
   const cmd = `${py} -m pytest -q`;
   const whole = await sh(cmd);
   ok(!whole.ok, "real pytest: the whole project command fails (the new test fails)", whole.out.slice(-200));

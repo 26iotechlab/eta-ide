@@ -129,6 +129,21 @@ export function setTrusted(folder, trusted, expectFp) {
   fs.renameSync(tmp, file);
   return !!trusted;
 }
+// The "fewer checks" list (allow in .eta/commands.json) comes with the project, so it counts only after the USER confirmed exactly
+// this list (BUG-003, 2026-12-22). Stored in the user's home folder. Any added or changed entry = not confirmed again.
+const allowFilePath = () => path.join(os.homedir(), ".eta", "allowed-commands.json");
+const allowHash = (list) => sha256(JSON.stringify([...new Set((list || []).map(String))].sort()));
+function readAllowFile() { try { const j = JSON.parse(fs.readFileSync(allowFilePath(), "utf8")); return j && j.folders && typeof j.folders === "object" ? j.folders : {}; } catch { return {}; } }
+export function allowConfirmed(folder, list) {
+  const k = folderKey(folder); if (!k || !Array.isArray(list) || !list.length) return false;
+  const f = readAllowFile(); return Object.hasOwn(f, k) && f[k] === allowHash(list);
+}
+export function confirmAllow(folder, list) {
+  const k = folderKey(folder); if (!k) throw new Error("a folder path is required");
+  const f = Object.fromEntries(Object.entries(readAllowFile()).filter(([x]) => x !== k)); if (list && list.length) f[k] = allowHash(list);
+  const file = allowFilePath(); fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + "." + process.pid + ".tmp"; fs.writeFileSync(tmp, JSON.stringify({ version: 1, folders: f }, null, 2), "utf8"); fs.renameSync(tmp, file);
+}
 // Text for the screen: no control or direction-changing characters (they can hide part of a command), and long
 // text shortened with a count of what was cut. The FULL text is returned too (for a tooltip). Never HTML: the page
 // puts these values in with textContent.

@@ -6,7 +6,7 @@
 
 Done means tested: Eta runs the checks and tells you honestly whether the work really worked.
 
-[Download for Windows](https://github.com/26iotechlab/eta-ide/releases/latest) · [Download for Linux](https://github.com/26iotechlab/eta-ide/releases/tag/v1.2.1-linux) · [Report a problem](https://github.com/26iotechlab/eta-ide/issues) · [26io.com](https://26io.com)
+[Download for Windows](https://github.com/26iotechlab/eta-ide/releases/latest) · [Download for Linux](https://github.com/26iotechlab/eta-ide/releases/tag/v1.2.2-linux) · [Report a problem](https://github.com/26iotechlab/eta-ide/issues) · [26io.com](https://26io.com)
 
 </div>
 
@@ -19,7 +19,7 @@ you can undo any run with one click.
 Eta works with AI models on your own computer, so your code can stay on your machine. You can also connect a model
 from any major provider. There is no Eta account and no Eta subscription.
 
-> **Version 1.2.1** · Windows 10 and 11, 64-bit · Linux x86-64 · Apache License 2.0
+> **Version 1.2.2** · Windows 10 and 11, 64-bit · Linux x86-64 · Apache License 2.0
 
 ## Why Eta IDE
 
@@ -66,6 +66,7 @@ has been checked.**
   running scripts, reading passwords or keys, and working outside your project folder.
 - **Needs your approval:** pushing code, publishing packages, deleting folders, installs for the whole computer, and
   stopping other programs.
+- **Your own list:** in the **Project** tab of the Agent panel, write the commands Eta must not run in this project.
 - **Runs smoothly:** commands that would wait for typing are switched to their non-interactive form; dev servers run in
   the background so you can open your app; output is cleaned and shortened for the model.
 
@@ -85,6 +86,7 @@ has been checked.**
 - **Web search and deep research** (DuckDuckGo, Stack Overflow and Wikipedia by default, or sources you choose), with a
   cache on your computer and polite limits per site.
 - Reads Word and Excel files, and understands images and screenshots (with a model that can see images).
+- **Project memory in plain view:** read, change or delete the notes Eta keeps about a project.
 - **MCP support** to connect external tools and data sources.
 
 ### Workspace
@@ -104,13 +106,14 @@ With an open-source model on a home PC (RTX 3060 graphics card), the Eta agent s
 
 **1.2.0 against the previous version: about 20 % more tasks solved** (24 of 33 runs against 20 of 33 on the same 11 tasks, 73 % against 61 %; the model alone: 45 %), fewer false "Done" answers, and about 6 times faster with a browser open. 1.2.0 adds honest final answers ("Done (proven)", "Done, but NOT proven", "Probably not complete", "Not complete"). In one full run on 11 tasks from Eta's own test set (same PC, 2026-12-08) it passed 7 of 11. After the last fixes, 3 of the failed tasks were run again twice each: 6 of 6 runs passed, with no false "Done". With a browser open, the local engine now keeps the graphics card working: 14.4 instead of 1.9 to 2.7 tokens per second. Measured on one PC only. See [RELEASE-NOTES-1.2.0.md](RELEASE-NOTES-1.2.0.md).
 
-**1.2.1 is a security update** (no change to the results above). See [RELEASE-NOTES-1.2.1.md](RELEASE-NOTES-1.2.1.md).
+**1.2.1 and 1.2.2 are safety updates** (no change to the results above). See [RELEASE-NOTES-1.2.2.md](RELEASE-NOTES-1.2.2.md) and
+[RELEASE-NOTES-1.2.1.md](RELEASE-NOTES-1.2.1.md).
 
 ## Models
 
 | Where the model runs | How |
 |---|---|
-| **On your computer** | The setup page looks at your hardware, recommends a model and downloads it. Or connect Ollama or LM Studio. |
+| **On your computer** | The setup page looks at your hardware, recommends a model, shows the expected speed, and downloads the model when you agree. Or connect Ollama or LM Studio. |
 | **On another computer** | Any OpenAI-compatible server, for example vLLM. |
 | **Cloud providers** | Anthropic Claude, Google Gemini, OpenRouter, or any OpenAI-compatible API. You pay the provider directly. |
 
@@ -127,9 +130,9 @@ The installer is not code-signed yet. If Windows shows "Windows protected your P
 **Run anyway**. Only download Eta IDE from this page or from [26io.com](https://26io.com).
 
 **Linux:** download the `.deb` (Ubuntu, Debian, Mint) or the `.tar.gz` from the
-[Linux release](https://github.com/26iotechlab/eta-ide/releases/tag/v1.2.1-linux) and install it with
-`sudo apt install ./eta-ide_1.2.1_amd64.deb`. Needs Ubuntu 22.04 or newer (glibc 2.35) and `python3`. See
-[its release notes](RELEASE-NOTES-1.2.1-linux.md) for what was tested.
+[Linux release](https://github.com/26iotechlab/eta-ide/releases/tag/v1.2.2-linux) and install it with
+`sudo apt install ./eta-ide_1.2.2_amd64.deb`. Needs Ubuntu 22.04 or newer (glibc 2.35) and `python3`. See
+[its release notes](RELEASE-NOTES-1.2.2-linux.md) for what was tested.
 
 ## Privacy
 

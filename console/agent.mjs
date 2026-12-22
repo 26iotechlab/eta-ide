@@ -42,7 +42,7 @@ import { buildDocx, buildXlsx, csvToRows, readDocx, readXlsx, readPdf, readEpub 
 import { buildChartSvg } from "./charts.mjs";
 import { startMcp, mcpArgsHint } from "./mcp.mjs";
 import { safeGitEnv } from "./gitsafe.mjs";
-import { guardPath, isTrusted, trustState, projectCommands, TRUST_NOTICE, TRUST_CHANGED_NOTICE } from "./pathguard.mjs";
+import { guardPath, isTrusted, trustState, allowConfirmed, projectCommands, TRUST_NOTICE, TRUST_CHANGED_NOTICE } from "./pathguard.mjs";
 import { lspAvailable, diagnostics as lspDiagnostics, definition as lspDefinition, references as lspReferences, hover as lspHover, rename as lspRename, errorsOnly, fmtDiagnostics } from "./lsp.mjs";
 import { moeSpecForModel, ensureHelperServer, ensureFimServer } from "./moe.mjs";
 import { findPattern, patternBlock } from "./patterns.mjs";
@@ -51,7 +51,7 @@ import { meterBegin, meterDelta, meterEnd, usageOf } from "./meter.mjs";
 import { classifyCommand, runShell, cleanOutput, startProcess, readProcess, stopProcess, stopAllFor, TERMINAL_RULES } from "./terminal.mjs";
 import { searchWeb, fetchPage } from "./websearch.mjs";
 import { langOfPath, isCodeFile, isBraceLang, isTestPathAny, braceTopBlocks, braceStubs, langStubMarker, runSyntaxCheck, codeFrames, compiledFailNames, UNSUPPORTED_CODE_RE } from "./langs.mjs"; // STRONG2
-import { Watchdog, betterScore, spliceProblem, cutOffProblem, snapshotCode, contractQuoteProblems, specEvidenceGaps, libraryApiProblems, changedSince, snapshotIsFull, redGateVerdict, claimKind, projectTestLangs, wrongLanguageTest, testsAlreadyGiven, saveDrafts, testLangOf, untouchedTargets, projectLangs, wrongLanguageFile, testWeakening, taskAllowsTestChange, secretFindings, secretRefusal, destructiveCommand, shellRisk, userCommandRule, hardcodedExpected, unknownSummaryNames, exactErrorStringGaps } from "./watchdog.mjs";
+import { Watchdog, betterScore, spliceProblem, cutOffProblem, snapshotCode, contractQuoteProblems, specEvidenceGaps, libraryApiProblems, changedSince, snapshotIsFull, redGateVerdict, claimKind, projectTestLangs, wrongLanguageTest, testsAlreadyGiven, saveDrafts, testLangOf, untouchedTargets, projectLangs, wrongLanguageFile, testWeakening, taskAllowsTestChange, secretFindings, secretRefusal, destructiveCommand, shellRisk, userCommandRule, parseCommandRules, hardcodedExpected, unknownSummaryNames, exactErrorStringGaps } from "./watchdog.mjs";
 import { extractFailures, failuresBlock, countFailing, expectedErrorStrings, noTestsRan } from "./failtext.mjs";
 import { vocabLocalize, symbolMap, contractNamedFiles, contractHedges, testsExpected, numberedItems } from "./localize.mjs";
 // STRONG1 (2026-11-16) limits: share of the run budget the optional phases may use before the first file write (#8),
@@ -13485,28 +13485,35 @@ STILL MISSING (the first pass did not create ${miss.length > 1 ? "these" : "this
     // U8 (2026-12-03): the user's own deny / allow list (.eta/commands.json). deny is always honoured (it can only make things stricter);
     // allow is honoured only in a folder the user trusted (a cloned repo must not be able to switch Eta's checks off). allow skips the
     // heuristic checks below for that one exact command; the hard floor (DANGEROUS_CMD) still applies.
+    // SECURITY 2026-12-22 (BUG-001): these checks looked only at run_command, so start_process ("keeps running") skipped the user's block list.
     let _userAllowed = false;
-    if (when === "before" && ctx.tool === "run_command") {
+    const _isCmd = when === "before" && (ctx.tool === "run_command" || ctx.tool === "start_process");
+    if (_isCmd) {
       try {
         const raw = await fs.readFile(path.join(this.root, ".eta", "commands.json"), "utf8");
-        const rule = userCommandRule(String(ctx.args?.command || ""), JSON.parse(raw));
+        const _rules = parseCommandRules(raw);
+        if (_rules.broken && !this._rulesBrokenSaid) { // BUG-002: before, a damaged file switched every block rule off without a word
+          this._rulesBrokenSaid = true;
+          emit({ type: "narration", text: "⚠ Your command rules (.eta/commands.json) cannot be read, so your own blocked commands are NOT active. Eta's built-in checks still work. Fix them in the Project tab.", track: "grounding" });
+        }
+        const rule = userCommandRule(String(ctx.args?.command || ""), _rules);
         if (rule && rule.verdict === "deny") {
           emit({ type: "agent", role: "critic" });
           emit({ type: "narration", text: `🛑 Your own rule blocked a command ("${rule.pattern}"): ${cutText(String(ctx.args.command), 80)}`, track: "grounding" });
           return { blocked: true, reason: `the user's own command rule "${rule.pattern}" (in .eta/commands.json) forbids this command ("${cutText(String(ctx.args.command), 80)}"). Do NOT run it or a variant of it. Tell the user what you would have done instead.` };
         }
-        if (rule && rule.verdict === "allow" && this.trusted) _userAllowed = true;
+        if (rule && rule.verdict === "allow" && this.trusted && allowConfirmed(this.trustRoot || this.root, _rules.allow)) _userAllowed = true;
       } catch {}
     }
     // Built-in safety hook (ON by default): block destructive shell commands before they run.
-    if (when === "before" && ctx.tool === "run_command" && DANGEROUS_CMD.test(String(ctx.args?.command || ""))) {
+    if (_isCmd && DANGEROUS_CMD.test(String(ctx.args?.command || ""))) {
       emit({ type: "agent", role: "critic" });
       emit({ type: "narration", text: `🛑 Safety hook blocked a destructive command: ${String(ctx.args.command).slice(0, 80)}`, track: "grounding" });
       return { blocked: true, reason: `the built-in safety hook blocks destructive commands ("${String(ctx.args.command).slice(0, 80)}"). Do NOT run it — accomplish the task a safe way.` };
     }
     // STRONG2 B5: the same built-in hook, extended (watchdog.mjs destructiveCommand): git reset --hard, git clean -f, del /s,
     // rmdir /s, format, DROP TABLE, curl | sh, and writes or deletes outside the project folder. The task text can allow one by naming it.
-    if (when === "before" && ctx.tool === "run_command" && !_userAllowed) {
+    if (_isCmd && !_userAllowed) {
       let why = ""; try { why = destructiveCommand(String(ctx.args?.command || ""), { root: this.root, task: this.task }) || shellRisk(String(ctx.args?.command || ""), { root: this.root, task: this.task }); } catch { why = ""; }
       if (why) {
         this.watch?.note("destructive-cmd", cutText(`${why}: ${ctx.args.command}`, 160));

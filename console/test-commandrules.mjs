@@ -1,6 +1,6 @@
 // U8 test: the user's deny / allow command list. NO model, NO GPU. Run: node test-commandrules.mjs
 import fs from "fs"; import os from "os"; import path from "path";
-import { userCommandRule } from "./watchdog.mjs";
+import { userCommandRule, parseCommandRules } from "./watchdog.mjs";
 import { Agent } from "./agent.mjs";
 let pass = 0, fail = 0;
 const check = (n, c, x = "") => { if (c) { pass++; console.log("  PASS  " + n); } else { fail++; console.log("  FAIL  " + n + (x ? " — " + x : "")); } };
@@ -20,7 +20,9 @@ check("empty rules do nothing", userCommandRule("git push", {}) === null && user
 check("allow works for the exact single command", v("rmdir /s /q ..\other") === "allow");
 check("allow does NOT cover a longer command", v("rmdir /s /q ..\other ..\more") === null);
 check("allow does NOT cover a chain", v("rmdir /s /q ..\other && git status") === null);
-// through runHooks
+// through runHooks (temp home folder: the confirmed list is stored there)
+process.env.USERPROFILE = process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), "eta-crh-"));
+const { confirmAllow, allowConfirmed } = await import("./pathguard.mjs");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "eta-cr-")); fs.mkdirSync(path.join(root, ".eta"));
 fs.writeFileSync(path.join(root, ".eta", "commands.json"), JSON.stringify(R));
 const mk = (trusted) => ({ root, task: "tidy", hooks: [], trusted, watch: { note() {} } });
@@ -30,9 +32,30 @@ check("runHooks blocks a denied command even in an untrusted folder", o.blocked 
 o = await H(mk(false), "rmdir /s /q ..\other");
 check("allow is ignored in an UNTRUSTED folder (still blocked by Eta's own check)", o.blocked === true, JSON.stringify(o).slice(0, 140));
 o = await H(mk(true), "rmdir /s /q ..\other");
+check("BUG-003: allow does nothing until the user confirmed the list, even in a trusted folder", o.blocked === true);
+confirmAllow(root, R.allow); check("BUG-003: another or longer list is not confirmed", allowConfirmed(root, R.allow) && !allowConfirmed(root, [...R.allow, "git reset --hard"]) && !allowConfirmed(root, []) && !allowConfirmed(root + "x", R.allow));
+check("BUG-003: confirmed list in an UNTRUSTED folder still does nothing", (await H(mk(false), "rmdir /s /q ..\other")).blocked === true);
+fs.writeFileSync(path.join(root, ".eta", "commands.json"), JSON.stringify({ ...R, allow: [...R.allow, "git reset --hard"] }));
+check("BUG-003: an entry added later switches the whole list off", (await H(mk(true), "git reset --hard")).blocked === true && (await H(mk(true), "rmdir /s /q ..\other")).blocked === true);
+fs.writeFileSync(path.join(root, ".eta", "commands.json"), JSON.stringify(R));
+o = await H(mk(true), "rmdir /s /q ..\other");
 check("allow works in a trusted folder", o.blocked === false, JSON.stringify(o).slice(0, 140));
 o = await H(mk(true), "rm -rf /");
 check("allow never lowers the hard floor", o.blocked === true);
 o = await H(mk(true), "npm test");
 check("normal commands pass", o.blocked === false);
+// BUG-001 (2026-12-22): start_process skipped the user's list and the built-in floor
+const HS = (a, cmd) => Agent.prototype.runHooks.call(a, "before", { tool: "start_process", args: { command: cmd } }, () => {});
+check("start_process: a denied command is blocked too", (await HS(mk(true), "git push origin main")).blocked === true);
+check("start_process: the hard floor works too", (await HS(mk(true), "rm -rf /")).blocked === true);
+check("start_process: a dev server still starts", (await HS(mk(false), "npm run dev")).blocked === false);
+check("other tools are not touched", (await Agent.prototype.runHooks.call(mk(false), "before", { tool: "read_file", args: { command: "git push" } }, () => {})).blocked === false);
+// BUG-002 (2026-12-22): a damaged rules file switched the list off without a word
+check("rules reader: good file", (() => { const r = parseCommandRules('\uFEFF{"deny":["a b"," ",5]}'); return !r.broken && r.deny.join() === "a b" && r.allow.length === 0; })());
+check("rules reader: damaged or wrong shape = broken", ['{"deny":["a" "b"]}', "[]", "null", "", '{"deny":"git push"}'].every((x) => parseCommandRules(x).broken));
+{ const said = []; fs.writeFileSync(path.join(root, ".eta", "commands.json"), '{"deny":["git push" "x"]}'); const ag = mk(true);
+  for (let i = 0; i < 3; i++) await Agent.prototype.runHooks.call(ag, "before", { tool: "run_command", args: { command: "npm test" } }, (e) => said.push(e.text || ""));
+  check("damaged file: the user is told once per run", said.filter((x) => /cannot be read/.test(x)).length === 1, JSON.stringify(said));
+  fs.rmSync(path.join(root, ".eta", "commands.json")); const s2 = []; await Agent.prototype.runHooks.call(mk(true), "before", { tool: "run_command", args: { command: "npm test" } }, (e) => s2.push(e.text || ""));
+  check("no rules file: nothing is said", !s2.some((x) => /cannot be read/.test(x))); }
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -1012,6 +1012,14 @@ function ruleMatches(pat, words) {
   const p = String(pat || "").trim().split(/\s+/).filter(Boolean); if (!p.length || words.length < p.length) return false;
   return p.every((w, i) => w === "*" || w.toLowerCase() === String(words[i]).toLowerCase());
 }
+// Reads the text of .eta/commands.json. broken = the file is there but is not { deny: [..], allow: [..] }.
+export function parseCommandRules(raw) {
+  let r; try { r = JSON.parse(String(raw).replace(/^\uFEFF/, "")); } catch { return { deny: [], allow: [], broken: true }; }
+  if (!r || typeof r !== "object" || Array.isArray(r)) return { deny: [], allow: [], broken: true };
+  const list = (x) => (Array.isArray(x) ? x.filter((s) => typeof s === "string" && s.trim()) : []);
+  const bad = (x) => x !== undefined && !Array.isArray(x);
+  return { deny: list(r.deny), allow: list(r.allow), broken: bad(r.deny) || bad(r.allow) };
+}
 export function userCommandRule(command, rules) {
   try {
     if (!rules || typeof rules !== "object") return null;

@@ -2,6 +2,7 @@
 // file explorer + live editor (you watch Eta create/edit files) + terminal you can
 // use + a direct Chat-with-Eta panel + the multi-agent manager (Planner/Executor/
 // Reviewer). Pure Node (http + SSE), no deps. Brain = ./agent.mjs (local Eta/Ollama).
+import { parseCommandRules } from "./watchdog.mjs";
 import http from "http";
 import crypto from "crypto";
 import { readFileSync, writeFileSync, mkdirSync, unlinkSync } from "fs";
@@ -36,7 +37,7 @@ import { setEditorState, editorBlock } from "./editorstate.mjs";
 import { takeCheckpoint, listCheckpoints, rewindRun } from "./checkpoints.mjs";
 import { beforeEdit, afterEdit, keepEdit, undoEdit } from "./editundo.mjs";
 import { encryptSecret, decryptSecret } from "./secrets.mjs";
-import { guardPath, isTrusted, setTrusted, trustState, projectCommands, TRUST_NOTICE, TRUST_CHANGED_NOTICE, directRunRefusal } from "./pathguard.mjs";
+import { guardPath, isTrusted, setTrusted, trustState, allowConfirmed, confirmAllow, projectCommands, TRUST_NOTICE, TRUST_CHANGED_NOTICE, directRunRefusal } from "./pathguard.mjs";
 import { atomicWrite } from "./atomicwrite.mjs";
 import "./pyshim.mjs"; // Linux: "python" works when only python3 exists (2026-12-09)
 import { killTree, killChildren } from "./terminal.mjs";
@@ -1002,7 +1003,7 @@ const server = http.createServer(async (req, res) => {
       const base = recommendHF(hw), pick = recommendFor(hw, undefined, !!host._exe(hw));
       // null = no model on the list is good enough AND fast enough here. Say so; do not hand out a weak model.
       if (!pick) return json(res, { hardware: hw, recommendation: null, tooSmall: true, llamaServerBundled: !!host._exe(hw) });
-      const recommendation ={ ...base, model: pick.label, tier: pick.id, sizeGB: pick.sizeGB, mode: "standard", reason: "The biggest model that runs fast on this PC. " + fitFor(hw, pick).text + "." };
+      const recommendation ={ ...base, model: pick.label, tier: pick.id, sizeGB: pick.sizeGB, mode: "standard", fit: fitFor(hw, pick), reason: "The strongest tested model that this PC can run. " + fitFor(hw, pick).text };
       return json(res, { hardware: hw, recommendation, llamaServerBundled: !!host._exe(hw) });
     }
     // MoE Turbo backend status (is the bundled llama-server serving the model?)
@@ -1147,14 +1148,22 @@ const server = http.createServer(async (req, res) => {
     // U8: the user's command deny / allow list (.eta/commands.json). GET returns it; POST { ws, deny: [], allow: [] } saves it.
     if (req.method === "GET" && u.pathname === "/api/command-rules") {
       const ws = u.searchParams.get("ws"); if (!ws) return json(res, { error: "ws required" }, 400);
-      let r = { deny: [], allow: [] }; try { r = JSON.parse(await fsp.readFile(path.join(ws, ".eta", "commands.json"), "utf8")); } catch {}
-      return json(res, { ok: true, deny: Array.isArray(r.deny) ? r.deny : [], allow: Array.isArray(r.allow) ? r.allow : [] });
+      let raw = null; try { raw = await fsp.readFile(path.join(ws, ".eta", "commands.json"), "utf8"); } catch {}
+      const r = raw === null ? { deny: [], allow: [], broken: false } : parseCommandRules(raw);
+      return json(res, { ok: true, deny: r.deny, allow: r.allow, broken: r.broken, allowOn: allowConfirmed(ws, r.allow) });
     }
     if (req.method === "POST" && u.pathname === "/api/command-rules") {
       const b = await body(req); if (!b.ws) return json(res, { error: "ws required" }, 400);
       const clean = (x) => (Array.isArray(x) ? x : []).map((s) => String(s).trim()).filter(Boolean).slice(0, 200);
+      let old = { allow: [] }; try { old = parseCommandRules(await fsp.readFile(path.join(b.ws, ".eta", "commands.json"), "utf8")); } catch {}
+      if (Array.isArray(b.confirmAllow)) { // the user confirms the list they were shown; a list that changed meanwhile is refused
+        if (JSON.stringify(b.confirmAllow) !== JSON.stringify(old.allow)) return json(res, { error: "The list changed while you were looking. Check it again." }, 409);
+        confirmAllow(b.ws, old.allow); return json(res, { ok: true });
+      }
+      const allow = clean(b.allow), keepOn = allowConfirmed(b.ws, old.allow) && allow.every((x) => old.allow.includes(x)); // removing entries keeps the rest on; adding does not
       await fsp.mkdir(path.join(b.ws, ".eta"), { recursive: true });
-      await fsp.writeFile(path.join(b.ws, ".eta", "commands.json"), JSON.stringify({ deny: clean(b.deny), allow: clean(b.allow) }, null, 2), "utf8");
+      await fsp.writeFile(path.join(b.ws, ".eta", "commands.json"), JSON.stringify({ deny: clean(b.deny), allow }, null, 2), "utf8");
+      if (keepOn) confirmAllow(b.ws, allow);
       return json(res, { ok: true });
     }
     if (req.method === "GET" && u.pathname === "/api/rules") {

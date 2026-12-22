@@ -695,10 +695,10 @@ html.embed .phead{padding-top:2px}
 #cust{position:fixed;z-index:70;top:44px;left:0;right:0;bottom:0;background:var(--bg,#080808);display:none;flex-direction:column;font-size:13px}
 #cust.on{display:flex}
 #cust .ch{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border,#151515)}
-#cust .ctabs{display:flex;gap:4px;flex:1}
-#cust .ctabs button{background:none;border:0;color:var(--txt2);font:600 13px inherit;padding:6px 10px;border-radius:8px;cursor:pointer}
+#cust .ctabs{display:flex;gap:2px;flex:1;flex-wrap:wrap}
+#cust .ctabs button{background:none;border:0;color:var(--txt2);font:600 13px inherit;padding:6px 7px;border-radius:8px;cursor:pointer}
 #cust .ctabs button.on{background:rgba(127,127,127,.16);color:var(--txt)}
-#cust .cx{background:none;border:0;color:var(--txt2);cursor:pointer;padding:6px 8px;border-radius:8px;font-size:13px}
+#cust .cx{white-space:nowrap;background:none;border:0;color:var(--txt2);cursor:pointer;padding:6px 8px;border-radius:8px;font-size:13px}
 #cust .cx:hover{background:rgba(127,127,127,.16);color:var(--txt)}
 #cust .cbody{flex:1;overflow:auto;padding:14px 14px 24px}
 #cust .cexp{color:var(--txt2);line-height:1.55;margin-bottom:12px}
@@ -725,6 +725,10 @@ html.embed .phead{padding-top:2px}
 #cust .crow .cdel{background:none;border:0;color:var(--txt2);cursor:pointer;width:24px;height:24px;border-radius:6px}
 #cust .crow .cdel:hover{background:rgba(239,91,91,.2);color:#ef5b5b}
 #cust .cempty{color:var(--txt2);padding:16px 4px}
+/* ---- project screen: blocked commands and memory ---- */
+#cproj .pwarn{color:#e0b44c;font-size:12.5px;line-height:1.5}
+#cproj .cform textarea{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+#cproj .cform textarea.pmem{min-height:180px}
 /* ---- models screen ---- */
 #cust .mcard{border:1px solid var(--border,#151515);border-radius:12px;padding:12px;margin-bottom:12px;background:rgba(127,127,127,.05)}
 #cust .mt{display:flex;align-items:center;gap:8px;color:var(--txt);font-weight:600}
@@ -1084,7 +1088,7 @@ html.embed #agpill:not(.on){display:none}
     </div>
     <div id="histmenu"></div>
     <div id="cust">
-      <div class="ch"><div class="ctabs"><button data-t="skill" class="on">Skills</button><button data-t="agent">Agents</button><button data-t="mcp">Tools</button><button data-t="models">Models</button></div><button class="cx" id="custx">Back to chat</button></div>
+      <div class="ch"><div class="ctabs"><button data-t="skill" class="on">Skills</button><button data-t="agent">Agents</button><button data-t="mcp">Tools</button><button data-t="models">Models</button><button data-t="proj">Project</button></div><button class="cx" id="custx">Back to chat</button></div>
       <div class="cbody">
         <div class="cexp" id="cexp"></div>
         <div class="cact"><button class="cbtn pri" id="cnew">+ New</button><button class="cbtn" id="cimp">Add from link or folder</button></div>
@@ -1108,6 +1112,7 @@ html.embed #agpill:not(.on){display:none}
           <div class="cmsg" id="ceMsg"></div>
         </div>
         <div id="cmodels" hidden></div>
+        <div id="cproj" hidden></div>
         <div id="clist"></div>
         <div id="ccat" hidden></div>
       </div>
@@ -1394,6 +1399,9 @@ function cloudCardHtml(o){
   if(!o.tooSmall) h+='<a href="#" class="cc-off" data-cc="off">Do not show this again</a>';
   return h+'</div>';
 }
+// First-start screen: the expected speed, before the big download (2026-12-22). f = fitFor() from host.mjs.
+function recoSpeedHtml(f){ if(!f||!f.text) return "";
+  return '<div id="cn-reco-speed" style="margin-top:8px"><b>Expected speed:</b> '+esc(f.text)+(f.slow?'<div style="color:#e0b44c;margin-top:6px">This is slow for agent work. One task can take 30 minutes or more. You can still download it, or use the form below to connect a model on another PC or in the cloud. A cloud model gets your code and files.</div>':'')+'</div>'; }
 // Provider button: open the existing key screen with the address filled in. The saved key is never read back.
 async function cloudPickProvider(base){
   await openSettings();
@@ -1490,7 +1498,7 @@ if(EMBED){
         $("cn-reco").style.display="block"; } return; }
       const dev = hw.gpu ? hw.gpu.name : (hw.ramGB+"GB RAM, no GPU");
       const lowDisk = hw.diskFreeGB && rec.sizeGB && hw.diskFreeGB < rec.sizeGB + 3;
-      $("cn-reco-body").innerHTML="Based on your <b>"+esc(dev)+"</b>, we recommend <b>"+esc(rec.model)+"</b> ("+esc(rec.tier)+(rec.mode?" · "+esc(rec.mode)+" mode":"")+")."+(rec.sizeGB?(" One-time download ~"+rec.sizeGB+" GB. Runs locally, free."):"")+(lowDisk?(" <span style='color:var(--red,#f87171)'>⚠ only "+hw.diskFreeGB+" GB free.</span>"):"");
+      $("cn-reco-body").innerHTML="Based on your <b>"+esc(dev)+"</b>, we recommend <b>"+esc(rec.model)+"</b> ("+esc(rec.tier)+(rec.mode?" · "+esc(rec.mode)+" mode":"")+")."+(rec.sizeGB?(" One-time download ~"+rec.sizeGB+" GB. Runs locally, free."):"")+(lowDisk?(" <span style='color:var(--red,#f87171)'>⚠ only "+hw.diskFreeGB+" GB free.</span>"):"")+recoSpeedHtml(rec.fit);
       const go=$("cn-reco-go"); go.style.display="inline-block"; go.textContent="Download "+rec.model+" & start";
       go.onclick=async()=>{ go.disabled=true; $("cn-reco-prog").textContent="starting download…";
         try{ await fetch("/api/hardware/setup",{method:"POST"}); }catch{ $("cn-reco-prog").textContent="couldn't reach the IDE's local engine — try restarting it."; go.disabled=false; } };
@@ -2456,6 +2464,7 @@ $("chatlog").addEventListener("click",e=>{ const chip=e.target.closest(".chip");
 // ---- customize: skills, agents, tools ----
 let custTab="skill", custData=null, custPrev=null;
 const CEXP={
+  proj:'<b>Project</b> shows the commands you block in this folder, and what Eta remembers about it. Both are plain files in the <b>.eta</b> folder of your project.',
   models:'<b>Models</b> are the local AI brains that run on this PC. Pick one and the IDE downloads it once, then runs it for you. Bigger models think better but need more memory.',
   skill:'<b>Skills</b> are written know-how the agent uses on its own when a task matches. Type <b>/</b> in the chat to force one. Skills made for other tools (a folder with SKILL.md) work as they are.',
   agent:'<b>Agents</b> are named helpers with their own job description. In the chat, type <b>@</b>, the name, and the task. Example: <b>@code-reviewer</b> check my last changes. Built-in agents cannot be edited. To change one, press New, use the same name, and your version replaces it.',
@@ -2478,7 +2487,9 @@ async function catLoad(){
 }
 function custBadge(it){ return it.scope==="bundled"?"built in":it.scope==="global"?"all projects":"this project"; }
 function custRender(){
-  { const isM=custTab==="models"; $("cmodels").hidden=!isM; $("clist").hidden=isM; document.querySelector("#cust .cact").hidden=isM;
+  { const isM=custTab==="models", isP=custTab==="proj"; $("cmodels").hidden=!isM; $("cproj").hidden=!isP; $("clist").hidden=isM||isP; document.querySelector("#cust .cact").hidden=isM||isP;
+    if(isP){ $("ccat").hidden=true; $("cexp").innerHTML=CEXP.proj; document.querySelectorAll("#cust .ctabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===custTab)); projLoad(true); return; }
+    if(isM) $("ccat").hidden=true;
     if(isM){ $("cexp").innerHTML=CEXP.models; document.querySelectorAll("#cust .ctabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===custTab)); modelsLoad(); return; } }
   { const cc=$("ccat"); if(cc){ cc.hidden=custTab!=="mcp"; if(custTab==="mcp") catLoad(); } }
   const L=$("clist"), arr=(custData&&(custTab==="skill"?custData.skills:custTab==="agent"?custData.agents:custData.mcp))||[];
@@ -2538,6 +2549,52 @@ $("ceCancel").onclick=()=>custForm("");
 $("ceSave").onclick=async()=>{ const m=$("ceMsg"); m.className="cmsg"; m.textContent="";
   const r=await (await fetch("/api/custom/write",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({ws:WS||"",kind:custTab,name:custEditing,text:$("ceText").value})})).json();
   if(r.error){ m.className="cmsg err"; m.textContent=r.error; return; } custForm(""); custLoad(); };
+
+// ---- project: blocked commands and memory (2026-12-22) ----
+let projData=null, projSeq=0;
+async function projPost(path,body){ try{ const r=await (await fetch(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)})).json(); return r.ok?r:{error:r.error||"Saving did not work."}; }catch{ return {error:"I could not reach the engine."}; } }
+// Text the user typed and did not save yet (BUG-031: a late second load erased it).
+function projTyped(){ const t=$("pDeny"); return t&&t.value!==t.defaultValue?t.value:null; }
+// The user is at work in this tab: a note is open, text is typed, or the cursor is in a box.
+function projBusy(){ const a=document.activeElement; return !!($("pMemText")||projTyped()!==null||(a&&a.tagName==="TEXTAREA"&&$("cproj").contains(a))); }
+// auto = a reload the user did not ask for: it never redraws while the user is at work (the cursor would leave the box) or when nothing changed.
+async function projLoad(auto){
+  const P=$("cproj"), my=++projSeq, ws=WS;
+  if(!ws){ projData=null; P.innerHTML='<div class="cempty">Open a folder first. These settings belong to one project.</div>'; return; }
+  let d; try{ const q="?ws="+encodeURIComponent(ws); const [r,m]=await Promise.all([fetch("/api/command-rules"+q).then(x=>x.json()),fetch("/api/memory"+q).then(x=>x.json())]); d=r.ok&&m.ok?{ws,rules:r,files:m.files}:null; }catch{ d=null; }
+  if(my!==projSeq) return;
+  const same=projData&&projData.ws===ws;
+  if(auto&&same&&$("pDeny")&&(projBusy()||JSON.stringify(d)===JSON.stringify(projData))) return;
+  const typed=same&&d?projTyped():null;
+  projData=d; projRender(); if(typed!==null&&$("pDeny")) $("pDeny").value=typed;
+}
+function projRender(){
+  const P=$("cproj"), d=projData; if(!d){ P.innerHTML='<div class="cempty">I could not reach the engine.</div>'; return; }
+  let h='<div class="mh">Commands Eta must not run here</div><div class="cform">';
+  if(d.rules.broken) h+='<div class="pwarn" id="pBroken">The rules file (.eta/commands.json) cannot be read, so your blocked commands are not active. Saving here writes a new file.</div>';
+  h+='<label>One command per line. "git push" also blocks "git push origin main". A * stands for one word.</label><textarea id="pDeny" spellcheck="false" placeholder="git push&#10;npm publish">'+esc(d.rules.deny.join("\n"))+'</textarea>'+
+    '<div class="row"><button class="cbtn pri" id="pSave">Save</button></div><div class="cmsg" id="pMsg"></div></div>';
+  if(d.rules.allow.length) h+='<div class="mh">Commands with fewer checks</div><div class="ms">These exact commands skip some of Eta\'s safety checks. This works only in a folder you trust. Remove any you did not add yourself.</div>'+(d.rules.allowOn?'<div class="ms" id="pAllowOn">You confirmed this list. If it changes, Eta switches it off until you confirm it again.</div>':'<div class="cform" id="pAllowOff"><div class="pwarn">This list is off, because you have not confirmed it.</div><div class="row"><button class="cbtn" id="pConfirm">I checked these, turn them on</button></div></div>')+d.rules.allow.map((a,i)=>'<div class="crow"><div class="cn"><div class="nm">'+esc(a)+'</div></div><button class="cdel" data-allow="'+i+'" title="Remove">\u2715</button></div>').join("");
+  h+='<div class="mh">What Eta remembers about this project</div>'+(d.files.length?d.files.map((f,i)=>'<div class="crow"><div class="cn"><div class="nm">'+esc(f.file)+'</div><div class="ds">'+esc(f.text.slice(0,200))+'</div></div><button class="cedit" data-mem="'+i+'">'+(f.bytes>f.text.length?"View":"Edit")+'</button><button class="cdel" data-forget="'+i+'" title="Delete this note">\u2715</button></div>').join(""):'<div class="cempty">Nothing yet. Eta writes notes here after it works in this project.</div>')+'<div id="pMemBox"></div>';
+  P.innerHTML=h;
+  $("pSave").onclick=async()=>{ const m=$("pMsg"), b=$("pSave"); m.className="cmsg"; m.textContent=""; b.disabled=true;
+    const deny=$("pDeny").value.split("\n").map(s=>s.trim()).filter(Boolean);
+    const r=await projPost("/api/command-rules",{ws:d.ws,deny,allow:d.rules.allow}); b.disabled=false;
+    if(r.error){ m.className="cmsg err"; m.textContent=r.error; return; }
+    d.rules.deny=deny; d.rules.broken=false; $("pDeny").defaultValue=$("pDeny").value; const w=$("pBroken"); if(w) w.remove(); m.textContent=deny.length?"Saved. Eta will not run "+(deny.length===1?"this command":"these "+deny.length+" commands")+" in this project.":"Saved. No commands are blocked by you. Eta's own safety checks still work."; };
+  P.querySelectorAll("[data-allow]").forEach(b=>b.onclick=async()=>{ const a=d.rules.allow[+b.dataset.allow]; if(!(await uiConfirm("Remove \u201c"+a+"\u201d from this list?","Remove","Cancel"))) return;
+    const now=await fetch("/api/command-rules?ws="+encodeURIComponent(d.ws)).then(x=>x.json()).catch(()=>null); if(!now||!now.ok){ await uiConfirm("I could not reach the engine.","OK",""); return; }
+    const r=await projPost("/api/command-rules",{ws:d.ws,deny:now.deny,allow:now.allow.filter(x=>x!==a)}); if(r.error) await uiConfirm(r.error,"OK",""); projLoad(); });
+  if($("pConfirm")) $("pConfirm").onclick=async()=>{ const r=await projPost("/api/command-rules",{ws:d.ws,confirmAllow:d.rules.allow}); if(r.error) await uiConfirm(r.error,"OK",""); projLoad(); };
+  P.querySelectorAll("[data-forget]").forEach(b=>b.onclick=async()=>{ const f=d.files[+b.dataset.forget]; if(!(await uiConfirm("Delete the note "+f.file+"? Eta will forget what is in it.","Delete","Cancel"))) return;
+    const r=await projPost("/api/memory",{ws:d.ws,file:f.file,text:""}); if(r.error) await uiConfirm(r.error,"OK",""); projLoad(); });
+  P.querySelectorAll("[data-mem]").forEach(b=>b.onclick=()=>{ const f=d.files[+b.dataset.mem], cut=f.bytes>f.text.length, B=$("pMemBox");
+    B.innerHTML='<div class="cform" style="margin-top:10px"><label>'+esc(f.file)+'</label>'+(cut?'<div class="pwarn">This note is very long, so only the first part is shown and it cannot be edited here.</div>':'')+'<textarea class="pmem" id="pMemText" spellcheck="false"'+(cut?" readonly":"")+'></textarea><div class="row">'+(cut?'':'<button class="cbtn pri" id="pMemSave">Save</button>')+'<button class="cbtn" id="pMemClose">Close</button></div><div class="cmsg" id="pMemMsg"></div></div>';
+    $("pMemText").value=f.text; $("pMemText").focus(); $("pMemClose").onclick=()=>{ B.innerHTML=""; };
+    if(!cut) $("pMemSave").onclick=async()=>{ const t=$("pMemText").value, m=$("pMemMsg"); m.className="cmsg err";
+      if(!t.trim()){ m.textContent="The note is empty. To remove it, press \u2715 next to its name."; return; }
+      const r=await projPost("/api/memory",{ws:d.ws,file:f.file,text:t}); if(r.error){ m.textContent=r.error; return; } projLoad(); }; });
+}
 
 // ---- models: download, run, speed, idle ----
 let hostData=null; window._hostSt=null;
