@@ -37,7 +37,7 @@ import { setEditorState, editorBlock } from "./editorstate.mjs";
 import { takeCheckpoint, listCheckpoints, rewindRun } from "./checkpoints.mjs";
 import { beforeEdit, afterEdit, keepEdit, undoEdit } from "./editundo.mjs";
 import { encryptSecret, decryptSecret } from "./secrets.mjs";
-import { guardPath, isTrusted, setTrusted, trustState, allowConfirmed, confirmAllow, projectCommands, TRUST_NOTICE, TRUST_CHANGED_NOTICE, directRunRefusal } from "./pathguard.mjs";
+import { guardPath, insideRoot, isTrusted, setTrusted, trustState, allowConfirmed, confirmAllow, projectCommands, TRUST_NOTICE, TRUST_CHANGED_NOTICE, directRunRefusal, linkedEta, linkedEtaText } from "./pathguard.mjs";
 import { atomicWrite } from "./atomicwrite.mjs";
 import "./pyshim.mjs"; // Linux: "python" works when only python3 exists (2026-12-09)
 import { killTree, killChildren } from "./terminal.mjs";
@@ -98,8 +98,16 @@ async function canGoLocal() { const ll = (await loadConfigRaw()).lastLocal; retu
 await loadConfig();
 
 // ---- model host: downloads and runs the local model (host.mjs) ----
-let _hwFull = null;
-const getHwFull = async () => { if (_hwFull) return _hwFull; try { _hwFull = await detectHardware(); } catch {} return _hwFull; };
+let _hwFull = null, _hwAt = 0;
+// "No graphics card" can also mean that the check itself failed (a busy PC right after start), so that answer is asked again after a minute.
+const hwKnown = () => _hwFull && (_hwFull.gpu || Date.now() - _hwAt < 60000);
+const getHwFull = async () => { if (hwKnown()) return _hwFull; try { _hwFull = await detectHardware(); _hwAt = Date.now(); } catch {} return _hwFull; };
+// The graphics card and memory do not change while Eta runs, and asking Windows for them takes about a second each time.
+// Free disk space does change, so that one is read fresh (a direct system call, a few milliseconds at most).
+async function hwNow() {
+  const hw = await getHwFull(); if (!hw) return detectHardware();
+  try { const s = await fsp.statfs(process.platform === "win32" ? "C:\\" : "/"); return { ...hw, diskFreeGB: Math.round((s.bavail * s.bsize) / (process.platform === "win32" ? 1073741824 : 1e9)) }; } catch { return hw; }
+}
 const host = new Host({
   stateFile: path.join(os.homedir(), ".eta-ide", `host${PROFILE}.json`),
   getHw: getHwFull,
@@ -122,7 +130,7 @@ async function useHosted(idOrSpec) {
 // Cached hardware profile (the ONE model + context size + parallel-agent count sized
 // to THIS machine). Warmed at startup so spawns can scale themselves without re-probing.
 let _hw = null;
-async function hwProfile() { if (_hw) return _hw; try { _hw = recommendHF(await detectHardware()); } catch {} return _hw; }
+async function hwProfile() { if (_hw && hwKnown()) return _hw; try { const f = await getHwFull(); if (f) _hw = recommendHF(f); } catch {} return _hw; }
 hwProfile();
 
 // INBUILT FIM autocomplete: on launch (local Ollama), make sure the bundled
@@ -178,8 +186,14 @@ function switchWs(ws) {
 
 // ---- session persistence (~/.eta-ide/state.json): chats + runs survive restarts ----
 const STATE_PATH = path.join(os.homedir(), ".eta-ide", `state${PROFILE}.json`);
-let _saveT = null;
-function scheduleSave() { clearTimeout(_saveT); _saveT = setTimeout(() => saveState().catch(() => {}), 800); }
+// Saved 0.8 s after the last change. While a run is busy there is always a "last change", so before 2026-12-24 (BUG-034) nothing was
+// saved until it paused, and a crash lost the whole stretch. Now it is saved at the latest 15 s after the first unsaved change.
+let _saveT = null, _saveSince = 0;
+function scheduleSave() {
+  const now = Date.now(); if (!_saveSince) _saveSince = now;
+  clearTimeout(_saveT);
+  _saveT = setTimeout(() => { _saveSince = 0; saveState().catch(() => {}); }, Math.max(0, Math.min(800, _saveSince + 15000 - now)));
+}
 async function saveState() {
   const keepRunIds = new Set([...history, ...archive.flatMap((a) => a.history)].filter((h) => h.kind === "run").map((h) => h.runId));
   const data = {
@@ -357,7 +371,7 @@ function emit(run, e) {
   if (e.type === "cancelled") run.status = "cancelled";
   broadcast(evt);
   if (["done", "error", "cancelled"].includes(e.type)) broadcast({ type: "run", run: meta(run) });
-  scheduleSave();
+  if (e.type !== "gen" && e.type !== "genEnd") scheduleSave(); // live text pieces are not stored, so they need no save
 }
 
 // ---- git safety net + behavioral baseline ----
@@ -417,6 +431,7 @@ function setMeterWindow(numCtx) { meterContext(provider.kind === "openai" ? (num
 function spawn({ task, display, workspace, autoApprove, model, memoryModel, maxSteps, isolate, planApproval, forceSkill, persona, deadlineMs }) {
   // 2026-11-15c: two direct runs on the same folder would overwrite each other's files and snapshots.
   // Refuse a new direct run then (HTTP 409); also cap how many runs work at once. Isolated runs use their own worktree.
+  const lk = linkedEta(workspace); if (lk) throw Object.assign(new Error(linkedEtaText(lk)), { httpStatus: 400 }); // before the undo store is written
   if (!isolate) { const no = directRunRefusal(runs.values(), workspace, _hw?.maxParallel || 3); if (no) throw Object.assign(new Error(no), { httpStatus: 409 }); }
   const id = String(nextId++); resetMeter();
   const run = { id, task: display ?? task, workspace, status: "running", events: [], files: new Set(), warnings: [], started: Date.now(), isolated: !!isolate };
@@ -515,6 +530,9 @@ async function tree(root, rel = "", depth = 0) {
   }
   return items;
 }
+// BUG-004: the panel's own project files (.eta/...) are not written through a link that leads out of the project.
+const LINKED_OUT = "This file is a link that leads out of the project folder, so Eta does not change it.";
+const linkedOut = (ws, ...p) => !insideRoot(ws, path.join(ws, ...p));
 function safe(root, rel) { return guardPath(root, rel); } // pathguard.mjs: sibling-prefix, "..", other drives and links that point outside are all refused
 
 // ---- terminal (tracks cwd, basic cd support) ----
@@ -547,7 +565,8 @@ function startShell(ws) {
     ? cpSpawn("powershell.exe", ["-NoLogo"], { cwd, env: process.env, windowsHide: true })
     : cpSpawn("bash", [], { cwd, env: process.env, detached: true }); // own group: "stop" also stops what it started (2026-12-09)
   const tail = { buf: "" };
-  const push = (d) => { const s = d.toString(); tail.buf = (tail.buf + s).slice(-4000); broadcast({ type: "term", id, data: s }); };
+  proc.stdout.setEncoding("utf8"); proc.stderr.setEncoding("utf8"); // keeps a character whole when it is split over two pieces (BUG-033)
+  const push = (s) => { tail.buf = (tail.buf + s).slice(-4000); broadcast({ type: "term", id, data: s }); };
   proc.stdout.on("data", push);
   proc.stderr.on("data", push);
   proc.on("exit", (c) => { broadcast({ type: "termExit", id, code: c }); shells.delete(id); });
@@ -635,7 +654,19 @@ function classify(message, ws) {
   return "chat";
 }
 
-function body(req) { return new Promise((res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { try { res(JSON.parse(b || "{}")); } catch { res({}); } }); }); }
+// BUG-033 (2026-12-24): the text arrives in pieces, and a piece can end in the middle of one character (Tamil, Chinese, emoji take 3-4
+// bytes). Turning each piece into text on its own broke those characters, also in files the user saved. Now: join all pieces first.
+// The size limit keeps one wrong or hostile request from filling the memory; pasted pictures (the largest real case) stay far below it.
+const MAX_BODY = 64 * 1024 * 1024;
+class TooLarge extends Error { httpStatus = 413; }
+function body(req) {
+  return new Promise((res, rej) => {
+    const parts = []; let size = 0, over = false;
+    req.on("data", (c) => { if (over) return; size += c.length; if (size > MAX_BODY) { over = true; parts.length = 0; rej(new TooLarge("The request is too large.")); return; } parts.push(c); });
+    req.on("end", () => { if (over) return; try { res(JSON.parse(Buffer.concat(parts).toString("utf8") || "{}")); } catch { res({}); } });
+    req.on("error", () => { if (!over) res({}); }); // the sender went away: nothing to do
+  });
+}
 function json(res, o, code = 200) { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(o)); }
 
 // ACCESS GUARD (security audit 2026-11-10): this server can run shell commands through the agent, so only this PC's own
@@ -729,9 +760,11 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && u.pathname === "/api/history") {
       switchWs(u.searchParams.get("ws") || "");
+      // Only the runs this chat shows, plus runs still at work (BUG-035: all runs of all projects were sent, 6 MB on a used PC).
+      const shown = history.slice(-40), want = new Set(shown.filter((h) => h.kind === "run").map((h) => h.runId));
       return json(res, {
-        history: history.slice(-40),
-        runs: Object.fromEntries([...runs].map(([id, r]) => [id, { meta: meta(r), events: r.events.slice(-400) }])),
+        history: shown,
+        runs: Object.fromEntries([...runs].filter(([id, r]) => want.has(id) || r.status === "running").map(([id, r]) => [id, { meta: meta(r), events: r.events.slice(-400) }])),
       });
     }
     if (req.method === "POST" && u.pathname === "/api/clear-chat") {
@@ -999,7 +1032,7 @@ const server = http.createServer(async (req, res) => {
     // 2026-07-22: Ollama-free — recommendHF() picks a clean binary tier (flagship 80B on a
     // qualifying dGPU, else the 16B floor) straight from HF_MODELS, no Ollama tag involved.
     if (req.method === "GET" && u.pathname === "/api/hardware") {
-      const hw = await detectHardware();
+      const hw = await hwNow();
       const base = recommendHF(hw), pick = recommendFor(hw, undefined, !!host._exe(hw));
       // null = no model on the list is good enough AND fast enough here. Say so; do not hand out a weak model.
       if (!pick) return json(res, { hardware: hw, recommendation: null, tooSmall: true, llamaServerBundled: !!host._exe(hw) });
@@ -1038,7 +1071,7 @@ const server = http.createServer(async (req, res) => {
       // reacts to modelReady. No Ollama pull, no GGUF lookup in Ollama's blob store — the
       // bundled llama-server resolves the download/cache itself (see moe.mjs startMainModelHF).
       (async () => {
-        const hw = await detectHardware(); const pick = recommendFor(hw, undefined, !!host._exe(hw));
+        const hw = await hwNow(); const pick = recommendFor(hw, undefined, !!host._exe(hw));
         if (!pick) { broadcast({ type: "modelPull", status: "error: this PC is too small for a good model", model: "" }); return; }
         const rec = { model: pick.label };
         try { await useHosted(pick.id); } catch (e) { if (!e.paused) broadcast({ type: "modelPull", status: "error: " + String(e?.message || e).slice(0, 160), model: rec.model }); }
@@ -1128,19 +1161,20 @@ const server = http.createServer(async (req, res) => {
         if (u.pathname === "/api/custom/read") return json(res, await readItem(b));
         if (u.pathname === "/api/custom/write") return json(res, await writeItem(b));
         if (u.pathname === "/api/custom/commit") return json(res, await commitImport(b));
-      } catch (e) { return json(res, { error: String(e.message || e) }, 400); }
+      } catch (e) { return json(res, { error: String(e.message || e) }, e?.httpStatus || 400); }
     }
     // U8 (2026-12-03): what Eta remembers about a project, in plain view. The notes are the markdown files in <project>/.eta/brain.
     // GET lists them with their text; POST { ws, file, text } replaces one file (text "" deletes it). Only simple *.md names are allowed.
     if (req.method === "GET" && u.pathname === "/api/memory") {
       const ws = u.searchParams.get("ws"); if (!ws) return json(res, { error: "ws required" }, 400);
       const dir = path.join(ws, ".eta", "brain"); let files = [];
-      try { for (const f of (await fsp.readdir(dir)).filter((f) => /^[\w.-]+\.md$/.test(f))) { const text = await fsp.readFile(path.join(dir, f), "utf8"); files.push({ file: f, bytes: text.length, text: text.slice(0, 60000) }); } } catch {}
+      try { for (const f of (await fsp.readdir(dir)).filter((f) => /^[\w.-]+\.md$/.test(f) && insideRoot(ws, path.join(dir, f)))) { const text = await fsp.readFile(path.join(dir, f), "utf8"); files.push({ file: f, bytes: text.length, text: text.slice(0, 60000) }); } } catch {}
       return json(res, { ok: true, files });
     }
     if (req.method === "POST" && u.pathname === "/api/memory") {
       const b = await body(req); if (!b.ws || typeof b.file !== "string" || typeof b.text !== "string") return json(res, { error: "ws, file and text required" }, 400);
       if (!/^[\w.-]+\.md$/.test(b.file) || b.file.includes("..")) return json(res, { error: "file must be a simple .md name" }, 400);
+      if (linkedOut(b.ws, ".eta", "brain", b.file)) return json(res, { error: LINKED_OUT }, 400);
       const dir = path.join(b.ws, ".eta", "brain"); await fsp.mkdir(dir, { recursive: true });
       if (b.text === "") { try { await fsp.unlink(path.join(dir, b.file)); } catch {} return json(res, { ok: true, deleted: true }); }
       await fsp.writeFile(path.join(dir, b.file), b.text, "utf8"); return json(res, { ok: true });
@@ -1160,6 +1194,7 @@ const server = http.createServer(async (req, res) => {
         if (JSON.stringify(b.confirmAllow) !== JSON.stringify(old.allow)) return json(res, { error: "The list changed while you were looking. Check it again." }, 409);
         confirmAllow(b.ws, old.allow); return json(res, { ok: true });
       }
+      if (linkedOut(b.ws, ".eta", "commands.json")) return json(res, { error: LINKED_OUT }, 400);
       const allow = clean(b.allow), keepOn = allowConfirmed(b.ws, old.allow) && allow.every((x) => old.allow.includes(x)); // removing entries keeps the rest on; adding does not
       await fsp.mkdir(path.join(b.ws, ".eta"), { recursive: true });
       await fsp.writeFile(path.join(b.ws, ".eta", "commands.json"), JSON.stringify({ deny: clean(b.deny), allow }, null, 2), "utf8");
@@ -1172,6 +1207,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && u.pathname === "/api/rules") {
       const b = await body(req); if (!b.ws || typeof b.text !== "string") return json(res, { error: "ws and text required" }, 400);
+      if (linkedOut(b.ws, ".eta", "rules.md")) return json(res, { error: LINKED_OUT }, 400);
       await fsp.mkdir(path.join(b.ws, ".eta"), { recursive: true });
       await fsp.writeFile(path.join(b.ws, ".eta", "rules.md"), b.text, "utf8");
       return json(res, { ok: true });

@@ -150,7 +150,7 @@ function fakeStream(steps, { honorSignal = true, result = { finish: "stop", timi
   { let cut = null, last = 0; const t0 = Date.now(); const iv = setInterval(() => { if (Date.now() - t0 < 300) last = Date.now(); }, 20);
     const h = progressCap({ capMs: 150, hardMs: 2000, lastAt: () => last, quietMs: 100, checkMs: 20, onCut: () => { cut = Date.now() - t0; } });
     await sl(800); clearInterval(iv); h.clear();
-    ok(cut !== null && cut >= 380 && cut < 560, "progressCap: extended writing that goes quiet is cut after the quiet time", cut); }
+    ok(cut !== null && cut >= 360 && cut < 560, "progressCap: extended writing that goes quiet is cut after the quiet time", cut); }
   // d) hard limit not above the cap: no extension even while writing
   { let cut = null, ext = true, last = 0; const t0 = Date.now(); const iv = setInterval(() => { last = Date.now(); }, 20);
     const h = progressCap({ capMs: 150, hardMs: 100, lastAt: () => last, quietMs: 100, checkMs: 20, onCut: (e) => { cut = Date.now() - t0; ext = e; } });

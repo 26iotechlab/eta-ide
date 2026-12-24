@@ -168,8 +168,12 @@ export function cleanOutput(s, max = 4000) {
   for (const l of lines) { if (l === prev && l.trim()) { rep++; continue; } if (rep) out.push(`  (the line above repeated ${rep} more times)`); rep = 0; out.push(l); prev = l; }
   if (rep) out.push(`  (the line above repeated ${rep} more times)`);
   t = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  if (t.length > max) { const head = Math.floor(max * 0.3), tail = max - head; const cut = t.slice(head, t.length - tail).split("\n").length;
-    t = t.slice(0, head) + `\n… (${cut} lines cut from the middle) …\n` + t.slice(t.length - tail); }
+  if (t.length > max) { let head = Math.floor(max * 0.3), from = t.length - (max - head);
+    // Cut between whole lines (BUG-043, 2026-12-24): half a line looked like a real value ("Incorrect number of digit"). One very long line is still cut inside.
+    const near = Math.min(600, Math.floor(max * 0.15)), a = t.lastIndexOf("\n", head), b = t.indexOf("\n", from - 1);
+    if (a > 0 && head - a <= near) head = a; if (b >= 0 && b + 1 - from <= near) from = b + 1;
+    const cut = t.slice(head, from).split("\n").length;
+    t = t.slice(0, head) + `\n… (${cut} lines cut from the middle) …\n` + t.slice(from); }
   return t;
 }
 
@@ -269,6 +273,7 @@ export function runShell(root, command, { timeoutMs, adopt = false, owner = root
       }, 2500);
     };
     const add = (d) => { buf += d; if (buf.length > 4 << 20) buf = buf.slice(-(2 << 20)); tryAdopt(); };
+    p.stdout.setEncoding("utf8"); p.stderr.setEncoding("utf8"); // a character split over two pieces stays whole (BUG-033)
     p.stdout.on("data", add); p.stderr.on("data", add);
     const timer = setTimeout(() => { timedOut = true; killTree(p.pid); }, limit);
     const end = (code) => { if (done) return; done = true; clearTimeout(timer);
@@ -296,7 +301,8 @@ export async function startProcess(root, command, { waitMs = 25000, owner = root
   rec.pid = p.pid; procs.set(id, rec);
   const add = (d) => { rec.out += d; if (rec.out.length > 200000) { const cut = rec.out.length - 100000; rec.out = rec.out.slice(cut); rec.readAt = Math.max(0, rec.readAt - cut); }
     if (!rec.url) { const m = cleanOutput(rec.out, 1e9).match(URL_RE); if (m) rec.url = m[0].replace("0.0.0.0", "localhost").replace(/[.,;:]+$/, ""); } };
-  p.stdout.on("data", add); p.stderr.on("data", add);
+  p.stdout.setEncoding("utf8"); p.stderr.setEncoding("utf8"); // a character split over two pieces stays whole (BUG-033)
+    p.stdout.on("data", add); p.stderr.on("data", add);
   p.on("close", (code) => { rec.status = "exited"; rec.code = code; });
   p.on("error", (e) => { rec.out += String(e?.message || e); rec.status = "exited"; rec.code = 1; });
   const t0 = Date.now();

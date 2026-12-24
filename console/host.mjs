@@ -19,9 +19,9 @@ const GB = 1e9;
 
 // Real repos, checked on Hugging Face (file names and sizes) on 2026-11-09.
 export const CATALOG = [
-  { id: "q27", label: "Qwen3.8 27B", repo: "unsloth/Qwen3.8-27B-GGUF", quant: "UD-IQ3_XXS", sizeGB: 10.9, totalB: 27, activeB: 27, note: "Our first choice for a 12 GB graphics card. Fixed a 3-bug test task in Eta and ran at 13.5 words per second on an RTX 3060. Small 3-bit file: some quality loss. Long chats not tested yet." },
+  { id: "q27", label: "Qwen3.8 27B", repo: "unsloth/Qwen3.8-27B-GGUF", quant: "UD-IQ3_XXS", sizeGB: 10.9, totalB: 27, activeB: 27, note: "Our first choice for a 12 GB graphics card. Fixed a 3-bug test task in Eta and ran at 13.5 tokens per second on an RTX 3060. Small 3-bit file: some quality loss. Long chats not tested yet." },
   { id: "q27hi", label: "Qwen3.8 27B (higher quality)", repo: "unsloth/Qwen3.8-27B-GGUF", quant: "UD-Q4_K_M", sizeGB: 16.5, totalB: 27, activeB: 27, note: "Same model, better quality file. Needs a graphics card with about 20 GB or more. Not tested in Eta yet." },
-  { id: "moe35", engine: "colibri", label: "Qwen3.8 35B-A3B (streams from disk)", repo: "empero-ai/Qwen3.8-35B-A3B-Distill-GGUF", quant: "IQ3_M", sizeGB: 16.3, totalB: 35, activeB: 3, moe: true, layers: 40, note: "Runs on Eta Engine: only the parts in use stay in memory, the rest is read from disk. Measured here with 8 GB memory: 24 to 30 words per second with a 12 GB graphics card, 2.5 to 3 on the processor alone. A community fine-tune of a Qwen model. Needs a fast SSD." },
+  { id: "moe35", engine: "colibri", label: "Qwen3.8 35B-A3B (streams from disk)", repo: "empero-ai/Qwen3.8-35B-A3B-Distill-GGUF", quant: "IQ3_M", sizeGB: 16.3, totalB: 35, activeB: 3, moe: true, layers: 40, note: "Runs on Eta Engine: only the parts in use stay in memory, the rest is read from disk. Measured here with 8 GB memory: 24 to 30 tokens per second with a 12 GB graphics card, 2.5 to 3 on the processor alone. A community fine-tune of a Qwen model. Needs a fast SSD." },
   { id: "devstral", label: "Devstral Small 24B", repo: "unsloth/Devstral-Small-2507-GGUF", quant: "Q4_K_M", sizeGB: 14.3, totalB: 24, activeB: 24, note: "Made by Mistral for coding agents (editing many files). Not tested in Eta yet." },
   { id: "gptoss", label: "gpt-oss 20B", repo: "unsloth/gpt-oss-20b-GGUF", quant: "Q4_K_M", sizeGB: 11.6, totalB: 21, activeB: 3.6, moe: true, layers: 24, note: "OpenAI open model, good with tools. Not tested in Eta yet." },
   { id: "moe30", engine: "colibri", label: "Qwen3-Coder 30B (A3B)", repo: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF", quant: "Q4_K_M", sizeGB: 18.6, totalB: 30, activeB: 3, moe: true, layers: 48, note: "Official Qwen coding model, only 3B parts work at once. Runs on Eta Engine. Not tested in Eta yet." },
@@ -34,8 +34,8 @@ function colibriFit(hw, m) {
   const ram = hw?.ramGB || 8; const vram = cardVramGB(hw); const disk = hw?.diskFreeGB || 0;
   if (ram < 6) return { level: "no", text: "Needs at least 6 GB of memory." };
   if (disk && disk < m.sizeGB + 3) return { level: "no", text: "Needs " + Math.ceil(m.sizeGB + 3) + " GB of free disk space." };
-  if (vram >= 6) return { level: "fast", text: "Streams through your graphics card. Measured 15 words per second on a 12 GB card; other cards not measured." };
-  return { level: "ok", slow: true, text: "Runs on the processor and reads from disk. About 2 to 3 words per second on a 6-core PC (measured). Needs a fast SSD." };
+  if (vram >= 6) return { level: "fast", text: "Streams through your graphics card. Measured 15 tokens per second (a token is a short piece of a word) on a 12 GB card; other cards not measured." };
+  return { level: "ok", slow: true, text: "Runs on the processor and reads from disk. About 2 to 3 tokens per second on a 6-core PC (measured; a token is a short piece of a word). Needs a fast SSD." };
 }
 export function fitFor(hw, m) {
   if (m.engine === "colibri") return colibriFit(hw, m);
@@ -44,7 +44,7 @@ export function fitFor(hw, m) {
   if (vram && size <= vram * 0.92) return { level: "fast", text: "Fits your graphics card" };
   // Memory left for the model = card (90%) + memory minus about 5 GB for Windows and apps. Measured 2026-11-09: a 16.3 GB MoE file on a 12 GB card with 9 GB memory did not fit and gave only 1.7 words per second.
   if (m.moe && vram >= 4 && size * 1.1 <= vram * 0.9 + Math.max(0, ram - 5)) return { level: "ok", text: "Works. Parts stream from memory" };
-  if (!m.moe && !vram && size <= ram * 0.8) return { level: "slow", text: "No graphics card: runs on the processor. Slow (measured 0.16 words per second when the file did not fit memory)." };
+  if (!m.moe && !vram && size <= ram * 0.8) return { level: "slow", text: "No graphics card: runs on the processor. Slow (measured 0.16 tokens per second when the file did not fit memory)." };
   if (!m.moe && vram && size <= ram * 0.6) return { level: "ok", text: "Works. Partly on the card, so slower" };
   if (size <= (ram + vram) * 0.8) return { level: "slow", text: "Will be slow on this PC" };
   if (m.moe && vram >= 4 && ram >= 8) return { level: "slow", text: "Streams from disk. Slow, but it works" };

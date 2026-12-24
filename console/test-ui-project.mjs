@@ -19,7 +19,7 @@ const readRules = () => JSON.parse(fs.readFileSync(RULES, "utf8"));
 // ---- 1. the speed text a user sees before the download
 const noCard = { ramGB: 8, diskFreeGB: 200 }, card = { gpu: { vendor: "nvidia", name: "RTX", vramGB: 12 }, ramGB: 16, diskFreeGB: 200 };
 const f1 = fitFor(noCard, recommendFor(noCard, undefined, false)), f2 = fitFor(card, recommendFor(card, undefined, false));
-ok(f1.slow === true && /2 to 3 words per second/.test(f1.text), "no graphics card: marked slow, with the measured speed", f1);
+ok(f1.slow === true && /2 to 3 tokens per second/.test(f1.text), "no graphics card: marked slow, with the measured speed", f1);
 ok(!f2.slow, "with a 12 GB card: not marked slow", f2);
 
 const PORT = "8892", BASE = "http://127.0.0.1:" + PORT; let child = null, br = null;

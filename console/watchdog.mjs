@@ -11,6 +11,7 @@
 //   14-21 (STRONG2)   untouched stub, wrong-language file, weakened tests, secrets, destructive shell, hardcoded expected
 //                     value, summary names that exist nowhere, exact error strings (see the bottom of this file)
 import fs from "node:fs/promises";
+import { leavesRoot } from "./pathguard.mjs";
 import path from "node:path";
 import { isTestPathAny, langOfPath, codeMask, BRACE_LANGS } from "./langs.mjs";
 
@@ -26,7 +27,7 @@ export async function snapshotCode(root) {
     for (const e of ents) {
       const r = rel ? rel + "/" + e.name : e.name;
       if (e.isDirectory()) { if (!SKIP_DIR.has(e.name) && !e.name.startsWith(".")) await walk(r, depth + 1); }
-      else if (CODE_EXT.test(e.name)) {
+      else if (CODE_EXT.test(e.name) && !leavesRoot(root, path.join(root, r), e)) { // BUG-004
         try { const st = await fs.stat(path.join(root, r)); if (st.size <= MAX_BYTES) out.set(r, await fs.readFile(path.join(root, r), "utf8")); } catch {}
       }
     }

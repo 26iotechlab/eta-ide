@@ -64,6 +64,8 @@ ok(c.includes("green") && c.includes("100% done") && !c.includes("\x1b") && !c.i
 const long = Array.from({ length: 3000 }, (_, i) => "line " + i).join("\n");
 const cl = cleanOutput(long);
 ok(cl.includes("line 0") && cl.includes("line 2999") && cl.length < 4300, "long output keeps start and end", cl.length);
+{ const src = Array.from({ length: 300 }, (_, i) => `row ${i} Expected: "Incorrect number of digits"`), set = new Set(src); let bad = 0; for (let k = 0; k < 60; k++) { const o = cleanOutput("x".repeat(k) + "\n" + src.join("\n")).split("\n").filter((l) => !/^x*$|lines cut from the middle/.test(l)); if (o.some((l) => !set.has(l)) || o.length < 60) bad++; } ok(bad === 0, "long output is cut between whole lines, never inside one (BUG-043)", bad); }
+{ const one = cleanOutput("a".repeat(5000) + "END"); ok(one.length < 4100 && one.endsWith("END"), "one very long line is still shortened", one.length); }
 r = await runShell(root, "node -e \"process.exit(3)\"");
 ok(r.code === 3, "exit code is kept", r.code);
 

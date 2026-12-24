@@ -1,6 +1,7 @@
 // Recommended developer tools (MCP servers). None is on by default: the user adds one with a click.
 // Every entry here was started and listed its tools with the IDE's own MCP client (2026-11-09).
 // Few tools is better for small local models, so this list is short on purpose.
+import { insideRoot } from "./pathguard.mjs";
 import fs from "fs/promises";
 import path from "path";
 import { globalMcpPath, loadMcpFile, testMcpServer } from "./mcp.mjs";
@@ -43,6 +44,7 @@ export async function addCatalogTool({ id, ws, scope, test }) {
   const t = TOOL_CATALOG.find((x) => x.id === id); if (!t) throw new Error("I do not know that tool.");
   if (scope === "project" && !ws) throw new Error("Open a project folder first, or choose 'all projects'.");
   const p = scope === "project" ? path.join(ws, ".eta", "mcp.json") : globalMcpPath();
+  if (scope === "project" && !insideRoot(ws, p)) throw new Error("This place is a link that leads out of the project folder, so Eta does not use it.");
   let cfg = {}; try { cfg = JSON.parse(await fs.readFile(p, "utf8")); } catch {}
   const key = cfg.servers && !cfg.mcpServers ? "servers" : "mcpServers"; cfg[key] = cfg[key] || {};
   if (cfg[key][t.name]) return { ok: true, already: true, name: t.name };

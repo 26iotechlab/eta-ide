@@ -42,7 +42,7 @@ import { buildDocx, buildXlsx, csvToRows, readDocx, readXlsx, readPdf, readEpub 
 import { buildChartSvg } from "./charts.mjs";
 import { startMcp, mcpArgsHint } from "./mcp.mjs";
 import { safeGitEnv } from "./gitsafe.mjs";
-import { guardPath, isTrusted, trustState, allowConfirmed, projectCommands, TRUST_NOTICE, TRUST_CHANGED_NOTICE } from "./pathguard.mjs";
+import { guardPath, insideRoot, leavesRoot, isTrusted, trustState, allowConfirmed, projectCommands, TRUST_NOTICE, TRUST_CHANGED_NOTICE, linkedEta, linkedEtaText } from "./pathguard.mjs";
 import { lspAvailable, diagnostics as lspDiagnostics, definition as lspDefinition, references as lspReferences, hover as lspHover, rename as lspRename, errorsOnly, fmtDiagnostics } from "./lsp.mjs";
 import { moeSpecForModel, ensureHelperServer, ensureFimServer } from "./moe.mjs";
 import { findPattern, patternBlock } from "./patterns.mjs";
@@ -52,7 +52,7 @@ import { classifyCommand, runShell, cleanOutput, startProcess, readProcess, stop
 import { searchWeb, fetchPage } from "./websearch.mjs";
 import { langOfPath, isCodeFile, isBraceLang, isTestPathAny, braceTopBlocks, braceStubs, langStubMarker, runSyntaxCheck, codeFrames, compiledFailNames, UNSUPPORTED_CODE_RE } from "./langs.mjs"; // STRONG2
 import { Watchdog, betterScore, spliceProblem, cutOffProblem, snapshotCode, contractQuoteProblems, specEvidenceGaps, libraryApiProblems, changedSince, snapshotIsFull, redGateVerdict, claimKind, projectTestLangs, wrongLanguageTest, testsAlreadyGiven, saveDrafts, testLangOf, untouchedTargets, projectLangs, wrongLanguageFile, testWeakening, taskAllowsTestChange, secretFindings, secretRefusal, destructiveCommand, shellRisk, userCommandRule, parseCommandRules, hardcodedExpected, unknownSummaryNames, exactErrorStringGaps } from "./watchdog.mjs";
-import { extractFailures, failuresBlock, countFailing, expectedErrorStrings, noTestsRan } from "./failtext.mjs";
+import { extractFailures, rememberLong, failuresBlock, countFailing, expectedErrorStrings, noTestsRan } from "./failtext.mjs";
 import { vocabLocalize, symbolMap, contractNamedFiles, contractHedges, testsExpected, numberedItems } from "./localize.mjs";
 // STRONG1 (2026-11-16) limits: share of the run budget the optional phases may use before the first file write (#8),
 // how many changed files a reviewer "parse error" claim is checked against (#3), how many failures lead a repair prompt (#6).
@@ -1531,7 +1531,7 @@ async function searchJs(root, query, opts = {}) {
   const out = [];
   const walk = async (dir) => { if (out.length >= limit) return; let ents; try { ents = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
     ents = [...ents].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    for (const e of ents) { if (out.length >= limit) return; if (["node_modules", ".git", "dist", ".eta"].includes(e.name)) continue; const full = path.join(dir, e.name);
+    for (const e of ents) { if (out.length >= limit) return; if (["node_modules", ".git", "dist", ".eta"].includes(e.name)) continue; const full = path.join(dir, e.name); if (leavesRoot(root, full, e)) continue; // BUG-004
       if (e.isDirectory()) { await walk(full); continue; } if (!/\.(ts|tsx|js|jsx|mjs|py|json|md|html|css|txt|java|go|rs|c|cpp|h)$/i.test(e.name)) continue;
       let x; try { x = await fs.readFile(full, "utf8"); } catch { continue; } let n = 0;
       x.split("\n").forEach((line, i) => { if (out.length < limit && n < maxPerFile && re.test(line)) { n++; out.push(`${path.relative(root, full)}:${i + 1}: ${line.trim().slice(0, 150)}`); } }); } };
@@ -1700,7 +1700,9 @@ async function _runRaw(root, command, extraEnv = null) {
   const onlyInput = r.waitedForInput && !/SyntaxError|NameError|ModuleNotFoundError|ImportError|ReferenceError|TypeError:|is not recognized|command not found|sh: \d+: [^\n:]+: not found/i.test(out);
   if (onlyInput) return out + "\nNote: the program stopped only because it asked for keyboard input and nothing can type here. This is NOT a bug in the code: do not change the program for it. To give input, pipe it (echo Gokul | python greet.py) or pass an argument or a file.";
   const crashed = r.code !== 0 || /Traceback \(most recent call last\)|SyntaxError|ReferenceError|TypeError:|NameError|ModuleNotFoundError|is not recognized as an internal|command not found|sh: \d+: [^\n:]+: not found/i.test(out);
-  return (crashed ? `⚠ COMMAND FAILED${r.code != null ? ` (exit ${r.code})` : ""} — you must fix this before finishing:\n` : "") + out;
+  const shown = (crashed ? `⚠ COMMAND FAILED${r.code != null ? ` (exit ${r.code})` : ""} — you must fix this before finishing:\n` : "") + out;
+  if (crashed && /lines cut from the middle/.test(out)) rememberLong(shown, cleanOutput(r.out, 200000));
+  return shown;
 }
 
 // Command identity for debt/streak bookkeeping — whitespace and ./ prefixes
@@ -2177,7 +2179,7 @@ const RULES_UNDER_ETA = ["rules.md", "rules"];
 const RULES_AT_ROOT = ["AGENTS.md", ".cursorrules", ".etarules"];
 export async function loadRules(root, cap = 4000) {
   if (!root) return "";
-  const rd = async (p) => { try { return (await fs.readFile(p, "utf8")).trim(); } catch { return ""; } };
+  const rd = async (p) => { if (!insideRoot(root, p)) return ""; try { return (await fs.readFile(p, "utf8")).trim(); } catch { return ""; } }; // BUG-004: a link out of the project is not a rules file
   for (const f of RULES_UNDER_ETA) { const s = await rd(path.join(root, ".eta", f)); if (s) return s.slice(0, cap); }
   for (const f of RULES_AT_ROOT) { const s = await rd(path.join(root, f)); if (s) return s.slice(0, cap); }
   return "";
@@ -2274,6 +2276,7 @@ export async function loadSkills(root) {
     let ents; try { ents = await fs.readdir(base, { withFileTypes: true }); } catch { continue; }
     for (const e of ents) {
       if (!e.isDirectory()) continue;
+      if (scope === "project" && !insideRoot(root, path.join(base, e.name, "SKILL.md"))) continue; // BUG-004
       let raw; try { raw = await fs.readFile(path.join(base, e.name, "SKILL.md"), "utf8"); } catch { continue; }
       const sk = parseSkill(raw, e.name, path.join(base, e.name)); sk.scope = scope;
       if (idx.has(sk.name)) out[idx.get(sk.name)] = sk; else { idx.set(sk.name, out.length); out.push(sk); } // user overrides bundled
@@ -2292,6 +2295,7 @@ export async function loadAgents(root) {
     let ents; try { ents = await fs.readdir(base, { withFileTypes: true }); } catch { continue; }
     for (const e of ents) {
       if (!e.isFile() || !/\.md$/i.test(e.name)) continue;
+      if (scope === "project" && !insideRoot(root, path.join(base, e.name))) continue; // BUG-004
       let raw; try { raw = await fs.readFile(path.join(base, e.name), "utf8"); } catch { continue; }
       const fm = raw.match(/^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/);
       let meta = {}; let body = raw;
@@ -2344,6 +2348,7 @@ export async function loadWorkflows(root) {
   const out = [];
   for (const f of files.filter((x) => /\.md$/i.test(x)).sort()) {
     try {
+      if (!insideRoot(root, path.join(dir, f))) continue; // BUG-004
       const body = (await fs.readFile(path.join(dir, f), "utf8")).trim();
       if (!body) continue;
       const firstLine = body.split("\n").find((l) => l.trim() && !/^#/.test(l)) || body.split("\n")[0] || "";
@@ -2495,7 +2500,7 @@ export async function repoMap(root, budget = 5000, task = "") {
       if (e.isFile() && /\.min\.(js|css)$|\.bundle\.js$|-lock\.json$/i.test(e.name)) continue;
       const r = rel ? rel + "/" + e.name : e.name;
       if (e.isDirectory()) await walk(path.join(dir, e.name), r, depth + 1);
-      else if (MAP_EXT.test(e.name) && files.length <= 250) files.push(r);
+      else if (MAP_EXT.test(e.name) && files.length <= 250 && !leavesRoot(root, path.join(dir, e.name), e)) files.push(r);
     }
   };
   await walk(root);
@@ -2596,7 +2601,8 @@ export async function repoMap(root, budget = 5000, task = "") {
 const RESEARCH_MAX_AGE_DAYS = 30;
 class Memory {
   constructor(root, eta, model) { this.root = root; this.eta = eta; this.model = model; this.wm = ""; this.brainDir = path.join(root, ".eta", "brain"); }
-  async brain() { try { const fl = await fs.readdir(this.brainDir); let x = ""; for (const f of fl.filter((f) => f.endsWith(".md"))) x += await fs.readFile(path.join(this.brainDir, f), "utf8") + "\n"; return x.slice(0, 4000); } catch { return ""; } }
+  _own(f) { return insideRoot(this.root, path.join(this.brainDir, f)); } // BUG-004: notes are read and written only inside the project, not through a link that leaves it
+  async brain() { try { const fl = await fs.readdir(this.brainDir); let x = ""; for (const f of fl.filter((f) => f.endsWith(".md") && this._own(f))) x += await fs.readFile(path.join(this.brainDir, f), "utf8") + "\n"; return x.slice(0, 4000); } catch { return ""; } }
   // MICROCOMPACT: reclaim context for FREE — zero API calls.
   // Every tool result is pasted in at up to 4000 chars (~1000 tokens); on a 4096-token starter
   // context FOUR file reads fill the whole window and evict the actual task. But most of that is
@@ -2683,7 +2689,7 @@ class Memory {
     // accepts the Agent (preferred: carries ground truth) — msgs are no longer used, by design
     const agent = agentOrMsgs && agentOrMsgs.files ? agentOrMsgs : null;
     const facts = this.groundTruthFacts(task, agent);
-    if (!facts) return "";
+    if (!facts || !this._own("session.md")) return "";
     await fs.mkdir(this.brainDir, { recursive: true }); const f = path.join(this.brainDir, "session.md"); let prev = ""; try { prev = await fs.readFile(f, "utf8"); } catch {}
     await fs.writeFile(f, prev + `\n## ${new Date().toISOString().slice(0, 16).replace("T", " ")} — ${task.slice(0, 60)}\n${facts}\n`, "utf8");
     return facts;
@@ -2707,7 +2713,7 @@ class Memory {
         for (const b of (f.bullets || [])) lines.push(`- ${String(b).replace(/^[-*]\s*/, "")} — source: ${f.url}`);
       }
     }
-    if (!lines.length) return;
+    if (!lines.length || !this._own("research.md")) return;
     await fs.mkdir(this.brainDir, { recursive: true });
     const f = path.join(this.brainDir, "research.md");
     let prev = ""; try { prev = await fs.readFile(f, "utf8"); } catch {}
@@ -2718,6 +2724,7 @@ class Memory {
   // than no claim (false confidence), not just unhelpful. What survives is still a claim to verify
   // against its source link, never something to act on blind.
   async verifiedResearch() {
+    if (!this._own("research.md")) return "";
     let raw = ""; try { raw = await fs.readFile(path.join(this.brainDir, "research.md"), "utf8"); } catch { return ""; }
     if (!raw.trim()) return "";
     const cutoff = Date.now() - RESEARCH_MAX_AGE_DAYS * 86400000;
@@ -4437,7 +4444,7 @@ export async function loadPatterns(root) {
 // Records ONE successful run's tool-name trace. Capped at the last 200 entries (oldest dropped
 // first) so this can never grow unbounded across a long project's lifetime.
 export async function recordPattern(root, shape, seq) {
-  if (!seq || !seq.length) return;
+  if (!seq || !seq.length || !insideRoot(root, patternsFile(root))) return;
   let list = await loadPatterns(root);
   list.push({ shape, seq, ts: Date.now() });
   if (list.length > 200) list = list.slice(-200);
@@ -4749,7 +4756,7 @@ export async function leanExtraFiles(root, have = new Set(), cap = 30000) {
     ents.sort((a, b) => a.name.localeCompare(b.name));
     for (const e of ents) {
       if (e.name.startsWith(".") || e.name === "node_modules" || e.name === "__pycache__") continue;
-      const r = rel ? rel + "/" + e.name : e.name;
+      const r = rel ? rel + "/" + e.name : e.name; if (leavesRoot(root, path.join(root, r), e)) continue; // BUG-004
       if (e.isDirectory()) { await walk(r, depth + 1); continue; }
       if (have.has(r) || LEAN_EXTRA_SKIP.test(e.name) || isTestFile(r)) continue;
       try {
@@ -5867,7 +5874,7 @@ async function _findFuncSigInRepo(root, name) {
     let ents; try { ents = await fs.readdir(dir, { withFileTypes: true }); } catch { continue; }
     for (const e of ents) {
       if (skip.has(e.name)) continue;
-      const full = path.join(dir, e.name);
+      const full = path.join(dir, e.name); if (leavesRoot(root, full, e)) continue;
       if (e.isDirectory()) { stack.push(full); continue; }
       if (!/\.(py|js|mjs|ts|tsx|jsx)$/.test(e.name)) continue;
       let src = ""; try { src = await fs.readFile(full, "utf8"); } catch { continue; }
@@ -6942,7 +6949,7 @@ async function collectSources(root, rel, out, depth = 0) {
     if (INGEST_IGNORE.has(e.name)) continue;
     const r = rel ? rel + "/" + e.name : e.name;
     if (e.isDirectory()) await collectSources(root, r, out, depth + 1);
-    else if (/\.(py|js|mjs|cjs|jsx|ts|tsx)$/i.test(e.name)) out.push(r);
+    else if (/\.(py|js|mjs|cjs|jsx|ts|tsx)$/i.test(e.name) && !leavesRoot(root, path.join(root, r), e)) out.push(r);
   }
 }
 // Splits a raw "import a, b as c, d" / "from x import a, b" name list on commas, strips any
@@ -8573,6 +8580,7 @@ export class Agent {
 
   // RESUME (2026-11-14): one run per folder (lock file). A stopped run keeps its plan and done steps in .eta/run.json.
   async run(task, emit, approve) {
+    const _lk = linkedEta(this.root); if (_lk) { emit({ type: "error", text: linkedEtaText(_lk) }); return; } // before the first write (run lock, undo, drafts, notes)
     if (!acquireRunLock(this.root)) { emit({ type: "error", text: "Another Eta run is working in this folder. Stop it first, then try again." }); return; }
     try {
       // MEASURED WORLD: facts about this PC are taken fresh each run, shown to the user, and read by the plan.

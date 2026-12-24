@@ -260,8 +260,13 @@ function fallback(out) {
   return tail ? [{ name: "(could not read single failures; last lines of the output)", expected: "", received: "", message: tail, line: "", fallback: true }] : [];
 }
 
+// The model sees long output with its middle cut out. The first failures often stand exactly there, so "the first failing tests" could name a later
+// one or miss its values (BUG-043). The runner hands over the longer text here, and the same output is then read from that. Only the last few are kept.
+const _long = new Map();
+export function rememberLong(shown, long) { if (typeof shown !== "string" || typeof long !== "string" || long.length <= shown.length) return; _long.delete(shown); _long.set(shown, long); if (_long.size > 12) _long.delete(_long.keys().next().value); }
 export function extractFailures(out, max = 2) {
   try {
+    out = _long.get(out) || out;
     const s = stripAnsi(out);
     if (!s.trim()) return [];
     const order = [];

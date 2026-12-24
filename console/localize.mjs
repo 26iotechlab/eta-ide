@@ -10,6 +10,7 @@
 //   contractHedges     the contract guesses instead of knowing ("likely", "probably", "or maybe")
 //   testsExpected      how many NEW tests the task asks for ("a test for each bug" with 2 bugs = 2)
 import fs from "node:fs/promises";
+import { leavesRoot } from "./pathguard.mjs";
 import path from "node:path";
 import { isTestPathAny, CODE_EXT_RE } from "./langs.mjs";
 
@@ -57,7 +58,7 @@ async function listCode(root, rel = "", acc = [], depth = 0) {
   for (const e of ents) {
     if (e.name.startsWith(".") && e.isDirectory()) continue;
     if (e.isDirectory()) { if (!SKIP_DIR.has(e.name)) await listCode(root, rel ? rel + "/" + e.name : e.name, acc, depth + 1); }
-    else if (CODE_EXT.test(e.name)) acc.push(rel ? rel + "/" + e.name : e.name);
+    else if (CODE_EXT.test(e.name) && !leavesRoot(root, path.join(root, rel, e.name), e)) acc.push(rel ? rel + "/" + e.name : e.name); // BUG-004
   }
   return acc;
 }

@@ -14,7 +14,7 @@ import { randomBytes } from "crypto";
 import AdmZip from "adm-zip";
 import { loadSkills, loadAgents, parseFmLines } from "./agent.mjs";
 import { loadMcpConfig, loadMcpFile, loadProjectMcp, globalMcpPath, testMcpServer } from "./mcp.mjs";
-import { isTrusted } from "./pathguard.mjs";
+import { isTrusted, insideRoot } from "./pathguard.mjs";
 
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const SCRIPT_EXT = new Set([".sh", ".ps1", ".bat", ".cmd", ".py", ".js", ".mjs", ".cjs", ".ts", ".exe", ".dll", ".rb", ".pl", ".php"]);
@@ -25,6 +25,11 @@ const stash = new Map(); // preview id -> { dir, items, ts }
 export const slug = (s) => String(s || "").toLowerCase().replace(/\.md$/i, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
 const home = () => path.join(os.homedir(), ".eta");
 const base = (ws, scope) => (scope === "global" || !ws ? home() : path.join(ws, ".eta"));
+
+// BUG-004: an item of the PROJECT is never read, written or deleted through a link that leads out of the project.
+export const LINK_OUT = "This place is a link that leads out of the project folder, so Eta does not use it.";
+const inWs = (ws, p) => !ws || !p.startsWith(path.join(ws, ".eta")) || insideRoot(ws, p);
+function own(ws, p) { if (!inWs(ws, p)) throw new Error(LINK_OUT); return p; }
 
 function frontmatter(raw) {
   const fm = String(raw).match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*\r?\n?([\s\S]*)$/);
@@ -61,12 +66,12 @@ export async function createItem({ ws, kind, name, description, body, scope }) {
   const desc = q(description || "");
   const text = `---\nname: ${n}\ndescription: ${desc}\n---\n\n${String(body).trim()}\n`;
   if (kind === "skill") {
-    const dir = path.join(base(ws, scope), "skills", n);
+    const dir = own(ws, path.join(base(ws, scope), "skills", n)); own(ws, path.join(dir, "SKILL.md"));
     await fs.mkdir(dir, { recursive: true }); await fs.writeFile(path.join(dir, "SKILL.md"), text, "utf8");
     return { name: n, path: path.join(dir, "SKILL.md") };
   }
   if (kind === "agent") {
-    const dir = path.join(base(ws, scope), "agents");
+    const dir = own(ws, path.join(base(ws, scope), "agents")); own(ws, path.join(dir, n + ".md"));
     await fs.mkdir(dir, { recursive: true }); await fs.writeFile(path.join(dir, n + ".md"), text, "utf8");
     return { name: n, path: path.join(dir, n + ".md") };
   }
@@ -76,21 +81,22 @@ export async function createItem({ ws, kind, name, description, body, scope }) {
 export async function deleteItem({ ws, kind, name }) {
   const n = slug(name);
   if (kind === "mcp") {
-    let removed = false;
+    let removed = false, linked = false;
     for (const p of [ws && path.join(ws, ".eta", "mcp.json"), globalMcpPath()].filter(Boolean)) {
       let cfg; try { cfg = JSON.parse(await fs.readFile(p, "utf8")); } catch { continue; }
       const key = cfg.mcpServers ? "mcpServers" : "servers"; if (!cfg[key] || !(name in cfg[key])) continue;
+      if (!inWs(ws, p)) { linked = true; continue; }
       delete cfg[key][name]; await fs.writeFile(p, JSON.stringify(cfg, null, 2), "utf8"); removed = true;
     }
-    if (!removed) throw new Error("Tool not found.");
+    if (!removed) throw new Error(linked ? LINK_OUT : "Tool not found.");
     return { ok: true };
   }
   const targets = kind === "skill"
     ? [path.join(home(), "skills", n), ws && path.join(ws, ".eta", "skills", n)]
     : [path.join(home(), "agents", n + ".md"), ws && path.join(ws, ".eta", "agents", n + ".md")];
-  let removed = false;
-  for (const t of targets.filter(Boolean)) if (existsSync(t)) { await fs.rm(t, { recursive: true, force: true }); removed = true; }
-  if (!removed) throw new Error("Only items you added to Eta can be removed here. This one is built in, or it lives in a folder owned by another tool.");
+  let removed = false, linked = false;
+  for (const t of targets.filter(Boolean)) if (existsSync(t)) { if (!inWs(ws, t)) { linked = true; continue; } await fs.rm(t, { recursive: true, force: true }); removed = true; }
+  if (!removed) throw new Error(linked ? LINK_OUT : "Only items you added to Eta can be removed here. This one is built in, or it lives in a folder owned by another tool.");
   return { ok: true };
 }
 
@@ -243,7 +249,7 @@ export async function commitImport({ id, ws, scope, picks }) {
     const pick = want.get(it.kind + ":" + it.name); if (!pick || it.unsupported) continue;
     if (it.kind === "mcp") {
       if (scope !== "global" && !ws) throw new Error("Open a project folder first, or choose 'all projects'.");
-      const p = scope === "global" || !ws ? globalMcpPath() : path.join(ws, ".eta", "mcp.json"); let cfg = {}; try { cfg = JSON.parse(await fs.readFile(p, "utf8")); } catch {}
+      const p = scope === "global" || !ws ? globalMcpPath() : own(ws, path.join(ws, ".eta", "mcp.json")); let cfg = {}; try { cfg = JSON.parse(await fs.readFile(p, "utf8")); } catch {}
       const key = cfg.servers && !cfg.mcpServers ? "servers" : "mcpServers"; cfg[key] = cfg[key] || {};
       cfg[key][it.name] = it.cfg; await fs.mkdir(path.dirname(p), { recursive: true }); await fs.writeFile(p, JSON.stringify(cfg, null, 2), "utf8");
       done.push({ kind: "mcp", name: it.name }); continue;
@@ -251,13 +257,13 @@ export async function commitImport({ id, ws, scope, picks }) {
     if (scope !== "global" && !ws) throw new Error("Open a project folder first, or choose 'all projects'.");
     const asAgent = it.kind === "agent" || (it.canBeAgent && pick.as === "agent");
     if (asAgent) {
-      const dest = path.join(base(ws, scope), "agents"); await fs.mkdir(dest, { recursive: true });
+      const dest = own(ws, path.join(base(ws, scope), "agents")); own(ws, path.join(dest, it.name + ".md")); await fs.mkdir(dest, { recursive: true });
       const src = it.single || it.kind === "agent" ? it.from : null; if (!src) continue;
       let raw = await fs.readFile(src, "utf8");
       if (!frontmatter(raw).meta.name) raw = `---\nname: ${it.name}\ndescription: ${q(it.description)}\n---\n\n${raw}`;
       await fs.writeFile(path.join(dest, it.name + ".md"), raw, "utf8"); done.push({ kind: "agent", name: it.name });
     } else {
-      const dest = path.join(base(ws, scope), "skills", it.name); await fs.rm(dest, { recursive: true, force: true }); await fs.mkdir(dest, { recursive: true });
+      const dest = own(ws, path.join(base(ws, scope), "skills", it.name)); await fs.rm(dest, { recursive: true, force: true }); await fs.mkdir(dest, { recursive: true });
       if (it.single) { // single file: store as SKILL.md
         let raw = await fs.readFile(it.from, "utf8");
         if (!frontmatter(raw).meta.name) raw = `---\nname: ${it.name}\ndescription: ${q(it.description)}\n---\n\n${raw}`;
@@ -290,7 +296,9 @@ function itemPath(ws, kind, name) {
   const c = kind === "skill"
     ? [ws && path.join(ws, ".eta", "skills", n, "SKILL.md"), path.join(home(), "skills", n, "SKILL.md")]
     : [ws && path.join(ws, ".eta", "agents", n + ".md"), path.join(home(), "agents", n + ".md")];
-  return c.filter(Boolean).find((p) => existsSync(p)) || null;
+  const hit = c.filter(Boolean).filter((p) => existsSync(p)), ok = hit.find((p) => inWs(ws, p));
+  if (hit.length && !ok) throw new Error(LINK_OUT);
+  return ok || null;
 }
 export async function readItem({ ws, kind, name }) {
   const p = itemPath(ws, kind, name); if (!p) throw new Error("Only items you added to Eta can be edited here.");

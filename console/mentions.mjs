@@ -7,6 +7,7 @@
 import * as fsp from "fs/promises";
 import * as path from "path";
 import { isSecretFile } from "./cloudguard.mjs";
+import { insideRoot, realDeep } from "./pathguard.mjs";
 
 export const LIMITS = { files: 6, perFile: 12000, total: 36000, maxBytes: 400000, folderEntries: 60, scan: 6000, depth: 8 };
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", ".eta", "__pycache__", ".venv", "venv", ".next", "build", ".cache", "target", ".idea", ".vscode"]);
@@ -49,6 +50,7 @@ export async function expandMentions(message, ws, limits = LIMITS, opts = {}) {
   for (const word of findMentions(message)) {
     if (res.files.length + res.folders.length >= limits.files) { res.skipped.push({ word, why: "too many" }); continue; }
     const r = resolveInside(ws, word); if (!r) continue;
+    if (!insideRoot(ws, r.full)) { res.skipped.push({ word, why: "a link that leads out of the project" }); continue; } // BUG-004
     let st; try { st = await fsp.stat(r.full); } catch { continue; } // not a real file: ignore (could be an @agent or a name)
     if (st.isDirectory()) {
       let names = []; try { names = (await fsp.readdir(r.full, { withFileTypes: true })).filter((d) => !SKIP_DIRS.has(d.name)).map((d) => d.name + (d.isDirectory() ? "/" : "")).sort(); } catch { continue; }
@@ -57,7 +59,7 @@ export async function expandMentions(message, ws, limits = LIMITS, opts = {}) {
       res.folders.push(r.rel); continue;
     }
     if (!st.isFile()) continue;
-    if (opts.cloud && isSecretFile(r.rel)) { res.skipped.push({ word, why: "secret file (a cloud model is active)" }); continue; }
+    if (opts.cloud && (isSecretFile(r.rel) || isSecretFile(path.basename(realDeep(r.full))))) { res.skipped.push({ word, why: "secret file (a cloud model is active)" }); continue; }
     if (st.size > limits.maxBytes) { res.skipped.push({ word, why: "file is too large" }); continue; }
     let text; try { const buf = await fsp.readFile(r.full); if (buf.includes(0)) { res.skipped.push({ word, why: "binary file" }); continue; } text = buf.toString("utf8"); } catch { continue; }
     const room = Math.max(0, limits.total - used); if (room < 200) { res.skipped.push({ word, why: "no room left" }); continue; }

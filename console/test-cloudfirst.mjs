@@ -128,7 +128,7 @@ try {
       await pg.goto(BASE + "/", { waitUntil: "domcontentloaded" }); await sleep(1500);
       const card = await pg.evaluate(() => { const d = document.createElement("div"); d.innerHTML = cloudCardHtml({ tokPerSec: 2.4 }); document.body.appendChild(d);
         const t = d.textContent, btns = [...d.querySelectorAll("button")].map((b) => b.textContent.trim()); d.remove(); return { t, btns }; });
-      ok(/2\.4 words per second/.test(card.t) && /30 minutes/.test(card.t), "card: shows the measured speed", card.t);
+      ok(/2\.4 tokens per second/.test(card.t) && /30 minutes/.test(card.t), "card: shows the measured speed", card.t);
       ok(/your code and files leave this PC and go to the provider/.test(card.t), "card: honest privacy warning", card.t);
       ok(/you pay the provider/i.test(card.t) && /no cost counter yet/.test(card.t), "card: cost note", card.t);
       ok(JSON.stringify(card.btns) === JSON.stringify(["Keep the local model", "Anthropic", "Gemini", "OpenAI-style"]), "card: 'Keep the local model' comes first, then the three providers", card.btns);

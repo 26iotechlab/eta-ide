@@ -3,6 +3,7 @@
 // when a file's size or modified time changes.
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { leavesRoot } from "./pathguard.mjs";
 
 const EXT = /\.(py|js|mjs|cjs|ts|tsx|jsx|java|go|rs|c|cpp|h|hpp|cs|rb|php|swift|kt|css|html|json|md|txt|yml|yaml|toml|sh)$/i;
 const IGNORE = new Set(["node_modules", ".git", "dist", ".eta", "__pycache__", ".venv", "venv", "build", ".next", ".cache", "out", "target", "vendor", ".hf-cache"]);
@@ -33,7 +34,7 @@ async function listFiles(root) {
       if (IGNORE.has(e.name) || e.name.startsWith(".") && e.isDirectory()) continue;
       const r = rel ? rel + "/" + e.name : e.name;
       if (e.isDirectory()) await walk(path.join(dir, e.name), r, depth + 1);
-      else if (EXT.test(e.name) && found.length < MAX_FILES) found.push(r);
+      else if (EXT.test(e.name) && found.length < MAX_FILES && !leavesRoot(root, path.join(dir, e.name), e)) found.push(r); // BUG-004
     }
   };
   await walk(root, "", 0);

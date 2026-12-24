@@ -21,11 +21,24 @@ function real(p) { try { return fs.realpathSync.native(p); } catch { return fs.r
 // Real location of a path that may not exist yet: resolve links of the deepest EXISTING parent, then
 // add the not-yet-existing rest back. A link or junction inside the workspace that points outside is
 // found this way, also when the file below it is new.
-export function realDeep(p) {
+// A link to a place that does not exist YET counts as that place (BUG-039, 2026-12-24): writing through it creates the target.
+// `left` limits the number of such links; links that point at each other end at the drive root, so they never count as inside.
+export function realDeep(p, left = { n: 60 }) {
   let cur = path.resolve(p); const tail = [];
   for (;;) {
     try { const r = real(cur); return tail.length ? path.join(r, ...tail.reverse()) : r; }
     catch {
+      let to = null; try { if (fs.lstatSync(cur).isSymbolicLink()) to = fs.readlinkSync(cur); } catch {}
+      if (to != null) {
+        const top = path.parse(cur).root; if (left.n-- <= 0) return top;
+        const abs = path.isAbsolute(to), base = abs ? path.parse(path.resolve(to)).root : realDeep(path.dirname(cur), left);
+        let at = base; // one name at a time: ".." after a link means the parent of the link's TARGET
+        for (const c of (abs ? to.slice(path.parse(to).root.length) : to).split(process.platform === "win32" ? /[\\/]+/ : /\/+/)) {
+          if (!c || c === ".") continue;
+          at = c === ".." ? path.dirname(at) : realDeep(path.join(at, c), left); if (left.n <= 0) return top;
+        }
+        return tail.length ? path.join(at, ...tail.reverse()) : at;
+      }
       const up = path.dirname(cur);
       if (up === cur) return path.resolve(p); // nothing on this path exists (not even the drive)
       tail.push(path.basename(cur)); cur = up;
@@ -39,6 +52,32 @@ export function insideRoot(root, target) {
   if (!lexInside(r, t)) return false;
   return lexInside(realDeep(r), realDeep(t));
 }
+// A folder walk met a link (symbolic link or junction). true = it leads out of the project, so its content must not be read
+// as if it were project text (BUG-004, 2026-12-24: a cloned project could carry "AGENTS.md" as a link to a private file, and
+// that text went to the model, also to a cloud model). Only links cost a check, so a walk over normal files stays fast.
+export const leavesRoot = (root, full, ent) => !!ent?.isSymbolicLink?.() && !insideRoot(root, full);
+// Eta keeps its own work files in <project>/.eta (undo store, run lock, drafts, notes) and writes them all through a run. A project can carry
+// .eta, or something in it, as a link to another place; then every one of those writes would land there (BUG-004, 2026-12-24). So this is
+// checked ONCE, before a run starts, for the whole folder. Returns the first such link ("" = none). Folders and files that Eta only reads
+// may be links: their loaders check them. Names near the top are looked at first; a folder of the undo store holds only git's own objects.
+const ETA_READ_ONLY = new Set(["skills", "agents", "workflows", "rules", "rules.md", "hooks.json", "mcp.json", "commands.json"]);
+export function linkedEta(root) {
+  if (!root || typeof root !== "string") return "";
+  const top = path.join(path.resolve(root), ".eta"); let st; try { st = fs.lstatSync(top); } catch { return ""; }
+  if (!insideRoot(root, top)) return ".eta";
+  const queue = [".eta"]; let seen = 0;
+  for (let i = 0; i < queue.length && seen < 20000; i++) {
+    let ents; try { ents = fs.readdirSync(path.join(root, queue[i]), { withFileTypes: true }); } catch { continue; }
+    for (const e of ents) {
+      seen++; if (i === 0 && ETA_READ_ONLY.has(e.name.toLowerCase())) continue;
+      const rel = queue[i] + "/" + e.name;
+      if (leavesRoot(root, path.join(root, rel), e)) return rel;
+      if (e.isDirectory() && !/\/objects\/[^/]+$/.test(rel)) queue.push(rel);
+    }
+  }
+  return "";
+}
+export const linkedEtaText = (rel) => `Eta did not start. "${rel}" in this project is a link that leads out of the project folder, and Eta would write its work files there. Remove that link, then try again.`;
 // Resolve `rel` inside `root`, or throw. Returns the plain resolved path (same value the old code returned).
 export function guardPath(root, rel) {
   if (!root || typeof root !== "string") throw new Error("path escapes workspace");

@@ -10,7 +10,7 @@
 // Run: node test-strong.mjs
 import fs from "fs"; import os from "os"; import path from "path"; import http from "http";
 import { fileURLToPath } from "url";
-import { extractFailures, failuresBlock, countFailing } from "./failtext.mjs";
+import { extractFailures, failuresBlock, countFailing, rememberLong } from "./failtext.mjs"; import { cleanOutput } from "./terminal.mjs";
 import { snapshotCode, changedSince, redGateVerdict, claimKind, testLangOf, projectTestLangs, wrongLanguageTest, testsAlreadyGiven, saveDrafts, Watchdog } from "./watchdog.mjs";
 import { Agent, setProvider, provider, summarizeTests, execTool } from "./agent.mjs";
 
@@ -278,6 +278,12 @@ if (HAVE_JEST) {
   ok(/COMMAND FAILED/.test(lines[0]) && /^FIRST FAILING TESTS/.test(lines[1]) && /expected: "Incorrect number of digits"/.test(out) && /FULL OUTPUT:/.test(out), "run_tests result: FAILED line, then the first failures, then the full output", lines.slice(0, 8));
   fs.rmSync(js, { recursive: true, force: true });
 } else ok(true, "SKIPPED run_tests jest check");
+
+{ // BUG-043: the first failure stands in the part that is cut out of long output
+  const jest = (n) => Array.from({ length: n }, (_, i) => `  ● Suite › case ${i}\n\n    expect(received).toBe(expected) // Object.is equality\n\n    Expected: "value ${i}"\n    Received: "wrong ${i}"\n\n      at Object.<anonymous> (a.spec.js:${i + 1}:3)\n`).join("\n");
+  const all = "FAIL ./a.spec.js\n" + Array.from({ length: 60 }, (_, i) => "      x case " + i + " with a long name here").join("\n") + "\n\n" + jest(30); const shown = cleanOutput(all); rememberLong("HEAD\n" + shown, all);
+  const a = extractFailures(shown, 2), b = extractFailures("HEAD\n" + shown, 2); ok(a[0]?.name !== b[0]?.name && b[0]?.expected === '"value 0"' && b[0]?.received === '"wrong 0"' && b[1]?.expected === '"value 1"', "the first failures come from the full output, not from the shortened one", { a, b });
+}
 
 console.log("8. per-phase time budget");
 {
